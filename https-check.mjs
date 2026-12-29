@@ -42,7 +42,7 @@ async function start(port) {
       // Take the HTTPS hostname only from the authenticated allocation line.
       const notice=buffer.replace(/\x1b\[[0-9;]*m/g,'').split(/\r?\n/).find(line=>/tunneled with tls termination/i.test(line));
       if(!notice)return;
-      const match=notice.match(/tunneled with tls termination[^\r\n]*?https:\/\/([a-z0-9.-]+)(?=[^a-z0-9.-])/i);
+      const match=notice.match(/tunneled with tls termination[^\r\n]*?https:\/\/([a-z0-9.-]+)(?=$|[^a-z0-9.-])/i);
       if(match && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.[a-z]+$/i.test(match[1])){
         console.log('Temporary HTTPS address assigned');
         resolve('https://'+match[1]);
