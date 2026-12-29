@@ -9,7 +9,7 @@ Foldline is a browser experiment in encrypted, one-to-one messaging. One person 
 > [!WARNING]
 > **Use sample messages only.** Foldline is an unaudited research prototype. It does not hide your IP address, verify the person holding an invitation or guarantee that a conversation leaves no traces. Anyone who gets a live invitation can try to join first.
 
-[Quick start](#quick-start) · [Upgrade from v1](#upgrade-from-v1) · [How it works](#how-it-works) · [Privacy limits](#privacy-limits) · [Troubleshooting](#troubleshooting) · [Tests](#tests)
+[Quick start](#quick-start) · [Upgrade from v1](#upgrade-from-v1) · [How it works](#how-it-works) · [Live internet test](#live-internet-test) · [Privacy limits](#privacy-limits) · [Troubleshooting](#troubleshooting) · [Tests](#tests)
 
 ## Quick start
 
@@ -221,7 +221,22 @@ The [protocol and relay tests](test/foldline.test.mjs), [timeout tests](test/tim
 - **Packets.** Unicode round trips, size limits, replay, sequence errors, altered ciphertext, wrong keys and lost acknowledgements.
 - **Integration.** The bundled client runs in two simulated tabs against a real local HTTP relay. Separate checks exercise the published vector, Node's AES-GCM implementation and native ML-KEM-1024 interoperability.
 
-The native ML-KEM test skips when Node lacks `crypto.subtle.decapsulateBits`. It checks the standalone ML-KEM component. The simulated tabs use DOM stubs under Node. Real-browser testing and an independent security review remain open work.
+The native ML-KEM test skips when Node lacks `crypto.subtle.decapsulateBits`. It checks the standalone ML-KEM component. The simulated tabs use DOM stubs under Node. A separate local check paired Chrome with a Node.js client and verified two-way messaging and room closure. An independent security review remains open work.
+
+## Live internet test
+
+On 29 December 2026, Foldline completed **26 of 26 operations** in a [live HTTPS test](https://github.com/vishwas37/Foldline/actions/runs/52586029991). Eight operations took longer than the old six-second timeout. All finished within the current 15-second limit.
+
+Two Node.js clients and the relay ran on one GitHub Actions runner. Each request travelled over the internet through a temporary, access-restricted HTTPS gateway and back to the relay. The [test script](https://github.com/vishwas37/Foldline/blob/caecbd5db8dcd43f942737002362da5cb95b37e9/https-check.mjs) used Foldline’s [request code](web/client.mjs) with a fresh HTTP connection for each request. The gateway rejected an unauthenticated request before the exchange and shut down after the run.
+
+| Run | Operations completed | Median | Slowest | Over 6 seconds |
+| --- | ---: | ---: | ---: | ---: |
+| [Initial diagnostic with a 15-second test timeout](https://github.com/vishwas37/Foldline/actions/runs/52582597663) | 25 of 25 | 3.768 s | 7.028 s | 5 |
+| [Updated client with its own 15-second timeout](https://github.com/vishwas37/Foldline/actions/runs/52586029991) | 26 of 26 | 4.021 s | 8.089 s | 8 |
+
+The clients confirmed matching keys and exchanged synthetic messages in both directions. All three messages matched exactly after decryption, including Kannada text and a 2,048-byte message. The relay rejected a reused invitation, reported room closure to the peer and expired a room when one participant stopped polling.
+
+**What remains open.** These timings measure individual API operations on one route. A message needs both a send and a poll to reach the other client. [Earlier attempts](https://github.com/vishwas37/Foldline/actions/runs/52585578259) encountered a timeout and a dropped socket. Reliability with persistent connections, communication between separate devices and Tor Browser compatibility remain unverified. This test provides no evidence of anonymity.
 
 ## Read the implementation
 
