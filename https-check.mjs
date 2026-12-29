@@ -39,9 +39,10 @@ async function start(port) {
       buffer=(buffer+data.toString()).slice(-8192);
       // The startup banner can also link to the provider's admin portal.
       // Only use the ephemeral application host in the forwarding notice.
-      const match=buffer.match(/https:\/\/[a-z0-9-]{6,}\.(?:lhr\.life|lhr\.rocks)(?=[^a-z0-9.-])/i);
+      const match=buffer.match(/https:\/\/[a-z0-9-]{6,}\.(?:lhr\.life|lhr\.rocks|localhost\.run)(?=[^a-z0-9.-])/i);
       if(match)resolve(match[0]);
-      if(/Host key verification failed|connection refused|Permission denied|Connection timed out/i.test(buffer))reject(Error('Could not connect'));
+      // Use OpenSSH's exit status for errors. Help text mentions authentication errors too.
+      if(/tunneled with tls/i.test(buffer)&&!match)console.log('Unrecognised forwarding notice');
     };
     const timer=setTimeout(()=>reject(Error('Registration timed out')),25000);
     timer.unref();
