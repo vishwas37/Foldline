@@ -72,8 +72,11 @@ try {
     }
     if(req.method!=='POST'||req.url!=='/v2'||req.headers.origin!==origin||
        req.headers['content-type']!=='application/json'||++count>40)return deny(400);
+    const serial=count;
+    console.log('Gateway admitted',serial);
     const toRelay=request({host:'127.0.0.1',port:upstream,path:'/v2',method:'POST',
       headers:{host:local?'127.0.0.1:'+upstream:new URL(origin).host,origin:local?'http://127.0.0.1:'+upstream:req.headers.origin,'content-type':'application/json'}},reply=>{
+      console.log('Relay response',serial,reply.statusCode);
       res.writeHead(reply.statusCode,{'Content-Type':'application/json'});
       reply.pipe(res);
     });
@@ -103,11 +106,13 @@ try {
   console.log('PASS access denied without test credential');
   const durations=[];
   async function rpc(payload) {
+    console.log('Request',payload.op);
     const start=performance.now();
     const res=await fetch(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(6000),
       headers:{'Content-Type':'application/json',Accept:'application/json',Origin:origin,Authorization:secret.toString()},body:JSON.stringify(payload)});
     const result=await res.json();
     durations.push(Math.round(performance.now()-start));
+    console.log('Received',res.status,durations.at(-1),'ms');
     if(!res.ok)throw Error('status '+res.status);
     return result;
   }
