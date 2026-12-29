@@ -47,6 +47,7 @@ async function lab(t) {
     const fetchLocal = async (path, init) => {
       assert.equal(path,'/v2');
       const {op} = JSON.parse(init.body);
+      if (ui.timeout === op) throw new DOMException('Deadline reached','TimeoutError');
       if (ui.fail === op) throw Error('offline');
       const res = await fetch(origin+path,{...init,headers:{...init.headers,Origin:origin}});
       if (res.ok) completed.push(op);
@@ -336,6 +337,40 @@ test('F06 a tab resuming after the inactivity cutoff never reopens its transcrip
   await until(()=>host.home.hidden===false);
   assert.equal(host.log.children.length,0);
   assert.equal(host.room.hidden,true);
+  await guest.tick();
+  assert.equal(guest.room.hidden,true);
+});
+
+test('timed-out entry explains how to recover and clears the invitation',async t=>{
+  const {tab}=await lab(t);
+  const host=tab(), guest=tab();
+  host.timeout='create';
+  const starting=host.start.onclick();
+  assert.match(host.note.textContent,/Creating/);
+  await starting;
+  assert.match(host.note.textContent,/timed out.*Create a new invitation/);
+  assert.equal(host.start.disabled,false);
+  host.timeout=null;
+  await host.start.onclick();
+  guest.timeout='join';
+  const joining=guest.joinRoom(host.invite.value);
+  assert.match(guest.note.textContent,/Joining/);
+  await joining;
+  assert.match(guest.note.textContent,/timed out.*fresh one/);
+  assert.equal(guest.code.value,'');
+  assert.equal(guest.accept.disabled,false);
+  await host.end.onclick();
+});
+
+test('poll timeout clears the transcript and reports local closure',async t=>{
+  const {host,guest}=await (await lab(t)).pair();
+  await host.sendText('sample');
+  host.timeout='poll';
+  await host.tick();
+  assert.equal(host.room.hidden,true);
+  assert.equal(host.log.children.length,0);
+  assert.match(host.note.textContent,/timed out.*closed locally/);
+  await until(()=>host.completed.includes('end'));
   await guest.tick();
   assert.equal(guest.room.hidden,true);
 });

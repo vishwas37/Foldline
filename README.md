@@ -152,7 +152,7 @@ The fixture deliberately fixes its inputs so implementations can reproduce the r
 | Inactivity | Each occupied seat must poll within 30 seconds, including the host waiting for a guest. One active tab cannot keep a silent peer’s seat alive. |
 | Send budget | 64 messages per person. One person reaching the limit can still receive. |
 | Text size | 1–2,048 UTF-8 bytes per message. Whitespace-only messages are rejected. |
-| Delivery | Each client schedules its next poll about 1.2 seconds after a successful poll. Requests time out after 6 seconds. |
+| Delivery | Each client schedules its next poll about 1.2 seconds after a successful poll. Each request has a 15-second timeout, including reading the response body. A handshake uses several requests. A dropped connection before a poll response allows one retry within the same deadline. Sends and joins are never retried automatically. |
 | Relay capacity | Up to 32 rooms per process and 5,000 bytes per JSON request. |
 | Retention | Reading a message leaves the encrypted packet in the room. The relay removes rooms on explicit end, expiry cleanup or process shutdown. |
 
@@ -198,6 +198,7 @@ This POSIX shell example changes which origin the relay accepts. The process sti
 | Buttons stay disabled | Check the browser requirements in [Quick start](#quick-start). Open the served URL instead of double-clicking the HTML file. |
 | The invitation is rejected | Copy the complete `FL2.` code. A used ticket, expired room or relay restart requires a fresh invitation. |
 | The guest is waiting for confirmation | Keep the original host tab open and connected. If either tab reloaded, create a new room. |
+| The relay times out | Wait for the connection to stabilise. If joining timed out, the relay may have accepted the invitation already. Ask the host for a fresh one. |
 | Verification failed | Stop the exchange. Verify the recipient and invitation channel independently before starting over. |
 | The message looks short but exceeds the limit | The limit counts UTF-8 bytes. Emoji and many non-Latin characters take several bytes each. |
 | The relay reports `429` | All room slots are occupied. End unused rooms or wait for expiry. Restarting the relay closes every room. |
@@ -211,10 +212,11 @@ Run `npm test` after installing dependencies. To run only the deterministic inte
 node --test --test-name-pattern="published interoperability fixture" test/foldline.test.mjs
 ```
 
-The [protocol and relay tests](test/foldline.test.mjs) and [simulated tab tests](test/ui.test.mjs) cover five groups of behaviours.
+The [protocol and relay tests](test/foldline.test.mjs), [timeout tests](test/timeout.test.mjs) and [simulated tab tests](test/ui.test.mjs) cover six groups of behaviours.
 
 - **Room lifecycle.** Competing invitation claims, ticket reuse, role checks, expiry, capacity, explicit closure and independent inactivity deadlines.
 - **Browser state.** Clipboard failures, timed masking, immediate local clearing, suspended tabs, late responses, failed joins and peer disconnects.
+- **Request deadlines.** All relay operations use the same client timeout. Tests cover cancelled requests, stalled response bodies, uncertain sends and recovery after a timeout.
 - **Handshake.** Public-key substitution, changed credentials, modified ciphertext, invalid proofs and messages arriving alongside confirmation.
 - **Packets.** Unicode round trips, size limits, replay, sequence errors, altered ciphertext, wrong keys and lost acknowledgements.
 - **Integration.** The bundled client runs in two simulated tabs against a real local HTTP relay. Separate checks exercise the published vector, Node's AES-GCM implementation and native ML-KEM-1024 interoperability.

@@ -4,6 +4,7 @@ const decode = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 export const label = 'foldline/2/mlkem1024-p384';
 export const LIMIT = 64;
 export const MAX_TEXT = 2048;
+export const REQUEST_TIMEOUT_MS = 15_000;
 
 export function hex(bytes) {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
