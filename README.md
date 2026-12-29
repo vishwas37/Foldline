@@ -1,18 +1,21 @@
-![Foldline. A letter for two.](cover.svg)
+![Foldline · A letter for two](cover.svg)
 
-**Foldline 2 · Experimental browser messaging for two people.** Open a room, pass one invitation to a guest, and exchange encrypted text for up to 15 minutes. Neither person needs an account, email address, phone number or installed chat client.
+# Foldline 2
 
-[Protocol draft](PROTOCOL.md) · [Threat model](SECURITY.md) · [Test vector](test/vector.json) · [Tests](test/foldline.test.mjs)
+Foldline is a browser experiment in encrypted, one-to-one messaging. One person creates a room, the other joins with a single-use invitation, and both can exchange text for up to 15 minutes. There are no accounts, phone numbers or installed chat clients.
 
-**Key exchange** uses ML-KEM-1024 and P-384 together. Each room gets a fresh hybrid key pair. Messages use AES-256-GCM. Both clients check key confirmation before enabling chat.
+**Try it on one computer with two tabs.** You run a small Node.js relay. The browsers establish keys with ML-KEM-1024 and P-384, then encrypt messages locally with AES-256-GCM. This repository provides the software. There is no hosted chat service.
 
-> **For sample messages only.** Foldline is an unaudited experimental protocol. It provides no anonymity or proof of a person's identity. Whoever gets a live invitation can try to claim the guest seat.
+> [!WARNING]
+> **Use sample messages only.** Foldline is an unaudited research prototype. It does not hide your IP address, verify the person holding an invitation or guarantee that a conversation leaves no traces. Anyone who gets a live invitation can try to join first.
 
-**Upgrading from v1?** Finish old conversations first. Update the relay and reload both tabs, then create a fresh FL2 invitation. FL1 codes and the old /v1 endpoint are unsupported. There is no fallback. In your existing clone, run `git pull --ff-only`, `npm ci --ignore-scripts`, `npm test` and `npm start` after stopping the old relay.
+[Quick start](#quick-start) · [Upgrade from v1](#upgrade-from-v1) · [How it works](#how-it-works) · [Privacy limits](#privacy-limits) · [Troubleshooting](#troubleshooting) · [Tests](#tests)
 
-## Try it in two tabs
+## Quick start
 
-Use Node.js 24.8 or newer for the full test suite. Node 22 can run the demo but skips the native ML-KEM interoperability check. On startup esbuild bundles the client in memory from the locked local dependencies. The browser loads all code from the relay.
+You need Git, Node.js with npm, and a browser with JavaScript and Web Crypto enabled. **Node.js 24.8 or newer** is recommended for the full test suite. The project declares Node.js 22 as its minimum. The browser gets the hybrid key exchange code from the local relay, so it does not need native ML-KEM support.
+
+### 1. Start the relay
 
 ```sh
 git clone https://github.com/vishwas37/Foldline.git
@@ -22,53 +25,213 @@ npm test
 npm start
 ```
 
-1. Open [http://127.0.0.1:8787](http://127.0.0.1:8787) in a browser with JavaScript and Web Crypto. The server checks the exact host, so use that address.
-2. Click **Create invitation** and copy the code. Keep the first tab open.
-3. Open the same address in another tab. Paste the code into **Join with an invitation** and click **Join room**.
-4. Wait for **Hybrid keys confirmed** in both tabs. Send a sample message each way. Try the invitation in a third tab to see the one-guest limit.
-5. Click **End for both**. The other tab should return to the start screen on its next poll. Stop the relay with Ctrl+C.
+The install uses the versions in [package-lock.json](package-lock.json). At startup, esbuild bundles the browser code in memory. Keep the terminal open. With the default settings you should see this line.
 
-Reloading discards that tab’s session. A room accepts up to 64 messages per direction, each up to 2,048 UTF-8 bytes. The time limit starts at creation. Closing a tab alone leaves the room in relay memory until expiry or an explicit end.
+```text
+Foldline listening on loopback. Site origin http://127.0.0.1:8787
+```
 
-## Follow one letter
+### 2. Exchange a message
 
-The host generates a hybrid key pair and an invitation credential in the browser. The invitation pins the public key's fingerprint. The guest checks that fingerprint before encapsulating a shared secret. The two browsers combine the secret with the invitation credential and check each other's confirmation proofs. The relay receives the public key, ciphertext and proofs. It never needs the private key or invitation credential.
+1. **Host tab.** Open [http://127.0.0.1:8787](http://127.0.0.1:8787). Choose **Create invitation**, then **Copy**. Leave the tab open.
+2. **Guest tab.** Open the same address in another tab. Paste the entire `FL2.` code under **Join with an invitation** and choose **Join room**.
+3. **Both tabs.** Wait for **Hybrid keys confirmed**. Send `Hello, ಬೆಂಗಳೂರು!` from the host and reply from the guest. Each tab should show its own messages under **You** and incoming messages under **Peer**.
+4. **Optional check.** Open a third tab and try the same invitation. The relay should reject it. The original two tabs can keep talking.
+
+### 3. End the room
+
+Choose **End for both** in either tab. If the relay receives the request, it removes the room. The other tab returns to the start screen on its next poll. Press **Ctrl+C** in the terminal to stop the relay.
+
+Closing or reloading a tab loses that tab's seat. It does **not** end the room for the other person. There is no recovery code. The clipboard may still hold the invitation.
+
+## Upgrade from v1
+
+Finish any active conversations and stop the old relay. Run these commands from your existing Foldline checkout on `main`.
+
+```sh
+git pull --ff-only
+npm ci --ignore-scripts
+npm test
+npm start
+```
+
+Reload **both** tabs and create a fresh invitation. The new client rejects `FL1` codes and the new relay rejects requests to `/v1`. There is no automatic downgrade.
+
+| Component | Foldline 1 | Foldline 2 |
+| --- | --- | --- |
+| Key establishment | Shared secret carried in the invitation | Fresh hybrid exchange plus an invitation credential |
+| Host key check | None | SHA-384 fingerprint in the invitation |
+| Key derivation | HKDF-SHA-256 | HKDF-SHA-384 |
+| Key confirmation | No separate exchange | Each browser verifies a role-specific HMAC-SHA-384 proof |
+| Message encryption | AES-256-GCM | AES-256-GCM |
+| Invitation and endpoint | `FL1` and `/v1` | `FL2` and `/v2` |
+
+The practical change is what a copied invitation reveals. In v1 the invitation contained enough information to derive the message keys. In v2 those keys also depend on a fresh secret established by the two browsers. An unused invitation still gives its holder a chance to take the guest seat.
+
+## How it works
+
+The **host** creates the invitation. The **guest** redeems it. The **relay** serves the web page, passes handshake data between the browsers and holds encrypted messages until the room ends.
 
 ```mermaid
 sequenceDiagram
-    participant A as Host
+    participant H as Host browser
     participant R as Relay
-    participant B as Guest
-    A->>R: Create room with fresh hybrid public key
-    R-->>A: Room, seat token and ticket
-    A-->>B: FL2 invitation via a separate trusted channel
-    B->>R: Request offer with ticket
-    R-->>B: Hybrid public key
-    B->>B: Check fingerprint and encapsulate
-    B->>R: Claim seat with ciphertext and guest proof
-    R-->>A: Forward guest response on poll
-    A->>A: Decapsulate and check guest proof
-    A->>R: Host proof
-    R-->>B: Forward host proof on poll
-    B->>B: Check host proof before opening chat
+    participant G as Guest browser
+    H->>R: Create room with fresh hybrid public key
+    R-->>H: Room ID, host token and guest ticket
+    H-->>G: Share FL2 invitation separately
+    G->>R: Request public key with guest ticket
+    R-->>G: Host public key
+    G->>G: Check fingerprint and establish shared secret
+    G->>R: Redeem ticket with ciphertext and guest proof
+    R-->>H: Return guest response on poll
+    H->>H: Recover shared secret and verify guest proof
+    H->>R: Submit host proof
+    R-->>G: Return host proof on poll
+    G->>G: Verify host proof
+    H->>R: Send encrypted message
+    R-->>G: Return packet on poll
+    G->>G: Check sequence and tag, then display text
 ```
 
-The relay also serves the browser code. A malicious operator could replace that code. See [what the relay can learn](SECURITY.md) before experimenting.
+### What the invitation contains
 
-## Two-device testing
+An invitation has 247 characters. The following line shows the field order using placeholders.
 
-The default address works only on the computer running the server. For a controlled lab with an existing HTTPS reverse proxy, set `FOLDLINE_ORIGIN` to its exact HTTPS origin, for example `https://chat.example.org`, without a trailing slash. The proxy must preserve Host and Origin and forward to 127.0.0.1 port 8787. Both browsers must load the same trusted site. The relay still listens only on loopback. The setting does not configure TLS, access control or a public host.
+```text
+FL2.<room>.<ticket>.<credential>.<fingerprint>
+```
 
-Keep the test site access-restricted. There is no hosted messenger or onion service in this release. Tor Browser compatibility is untested.
+| Field | Purpose | What reaches the relay |
+| --- | --- | --- |
+| Room ID | Identifies one room | The relay generates this 16-byte ID. |
+| Ticket | Admits one guest | The relay issues the 24-byte ticket and consumes it on the first accepted join. |
+| Credential | Adds a 32-byte secret to key derivation | The host generates it locally. The reference client never sends it to the relay. |
+| Fingerprint | Lets the guest check the host public key | The guest computes SHA-384 over the public key it receives and compares the result with the invitation. |
 
-## Read the code
+For a two-person test, pass the **whole invitation** through a separate confidential channel where you can verify the recipient. The fingerprint check depends on receiving the original invitation intact. Keep codes out of URLs, screenshots, issue reports and logs.
 
-| File | Responsibility |
+### What each cryptographic step does
+
+| Step | Implementation | Purpose |
+| --- | --- | --- |
+| Establish a shared secret | [ML-KEM-1024](https://csrc.nist.gov/pubs/fips/203/final) + P-384 via [Noble's hybrid preset](https://github.com/paulmillr/noble-post-quantum#hybrid-x-wing-kitchensink-and-others) | Combine a post-quantum mechanism with a classical elliptic-curve mechanism. The host generates a fresh key pair per room. |
+| Bind the exchange to this room | SHA-384 | Hash the suite label, room ID, ticket, public key and handshake ciphertext. Both browsers must agree on these inputs. |
+| Derive separate keys | [HKDF](https://www.rfc-editor.org/rfc/rfc5869) with SHA-384 | Combine the hybrid shared secret and invitation credential. Derive separate keys for confirmation and messages in each direction. |
+| Confirm the keys | HMAC-SHA-384 | Each browser verifies the other role's proof before opening its chat controls. |
+| Protect a message | AES-256-GCM | Encrypt UTF-8 text with a fresh random 12-byte IV and a 16-byte authentication tag. Bind the packet to its room, sender role, suite and sequence number. |
+
+**“Hybrid keys confirmed” means that the other browser demonstrated possession of matching key material.** A stranger who claimed the invitation first could also pass that check.
+
+NIST FIPS 203 specifies the ML-KEM component. Foldline's combined protocol has no FIPS validation. For the exact byte encodings, derivation labels and relay operations, read the [protocol specification](PROTOCOL.md). [NIST SP 800-227](https://csrc.nist.gov/pubs/sp/800/227/final) gives background on key establishment and confirmation.
+
+### Follow one message
+
+The [published test vector](test/vector.json) uses the text `Hello, ಬೆಂಗಳೂರು!`. It occupies 32 bytes in UTF-8. Encryption adds a 16-byte authentication tag, so the `box` field contains 48 bytes represented by 96 hexadecimal characters.
+
+This is the **packet** portion of the first host send in that fixture. The surrounding request also carries a room ID, a seat token and the operation name.
+
+```json
+{
+  "n": 1,
+  "iv": "060606060606060606060606",
+  "box": "b863972412f31ba84f571cafbdf1ddaeac30926d30468ba6595466384da1f1a2549be470a25e3e5edc914a0c0bb3545c"
+}
+```
+
+The guest expects packet 1, verifies the authentication tag and decodes the text. A replay of packet 1 or an unexpected jump to packet 3 stops the receiving session. The relay can still withhold a final packet without the recipient knowing.
+
+The fixture deliberately fixes its inputs so implementations can reproduce the result. **Never reuse its seeds, credential or IV in a real room.** Sending the same sentence in the demo should produce a different packet.
+
+## Room limits and delivery
+
+| Setting | Default behaviour |
 | --- | --- |
-| [handshake.mjs](web/handshake.mjs) | Invitation, hybrid exchange, transcript and confirmation |
-| [packet.mjs](web/packet.mjs) | Directional keys, encryption and packet validation |
-| [client.mjs](web/client.mjs) | Session state, delivery and polling |
-| [relay.mjs](relay.mjs) | Static client, room lifecycle and bounded in-memory queues |
-| [app.mjs](web/app.mjs) | Browser controls and text-only rendering |
+| Participants | One host and one guest. No group chat or account directory. |
+| Lifetime | 15 minutes from creation. Joining and sending do not reset the clock. |
+| Send budget | 64 messages per person. One person reaching the limit can still receive. |
+| Text size | 1–2,048 UTF-8 bytes per message. Whitespace-only messages are rejected. |
+| Delivery | Each client schedules its next poll about 1.2 seconds after a successful poll. Requests time out after 6 seconds. |
+| Relay capacity | Up to 32 rooms per process and 5,000 bytes per JSON request. |
+| Retention | Reading a message leaves the encrypted packet in the room. The relay removes rooms on explicit end, expiry cleanup or process shutdown. |
 
-The next research questions are how to verify the peer independently, how to integrate an established ratcheting protocol and how to verify the code delivered to each browser. Independent review is still needed.
+A message appearing under **You** means the relay accepted it. There are no read receipts. If the acknowledgement is lost, Foldline stops the session because delivery is uncertain. Confirm receipt separately before repeating a message.
+
+## Privacy limits
+
+The design assumes both devices are trustworthy, both browsers run the published code unchanged and the intended guest receives the original invitation privately.
+
+| Who | What they can observe or do |
+| --- | --- |
+| Relay or reverse proxy | See connection information, room membership, tokens, timing, packet lengths and encrypted traffic. Message length is inferable because the client adds no padding. |
+| Site operator | Change the JavaScript delivered to either browser. A modified client could read plaintext or keys. |
+| Network observer | Observe traffic patterns. Foldline includes no IP masking or traffic-analysis protection. |
+| Participant or someone with device access | Copy messages, invitations, screenshots or other local traces. Ending the room cannot revoke copies. |
+
+The reference relay has no message database. Removing an in-memory room does not guarantee secure erasure. The client uses one message key per direction for the room's lifetime. Exposure of a key compromises that direction's traffic. Foldline has no per-message ratchet, post-compromise recovery or formal forward-secrecy guarantee.
+
+**Tor Browser compatibility remains untested.** The project includes no onion service. The two-tab demo tests message handling on one computer and provides no evidence of network anonymity.
+
+Read the [threat model and reporting guidance](SECURITY.md) before running a shared test.
+
+## Two-device lab setup
+
+The default address `127.0.0.1` points to the device opening the page. Opening it on a phone reaches the phone itself. For a controlled test on two devices, use an existing **access-restricted HTTPS reverse proxy** on the relay machine.
+
+1. Configure the proxy to serve the site at the root of one HTTPS origin. Forward requests to `127.0.0.1:8787` and preserve the original `Host` and `Origin` headers.
+2. Start the relay with the same canonical HTTPS origin. Replace the example domain below with your lab origin. Omit paths and trailing slashes.
+3. Open that HTTPS address on both devices and run the invitation flow above.
+
+```sh
+FOLDLINE_ORIGIN=https://chat.example.org npm start
+```
+
+This POSIX shell example changes which origin the relay accepts. The process still listens on loopback. You must supply TLS, access controls and proxy configuration separately. Keep the relay off the public internet. For the local demo, stop the process and run `npm start` with `FOLDLINE_ORIGIN` unset.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| The page returns `403` | Use `http://127.0.0.1:8787` exactly. The default relay rejects `localhost` and other hostnames. In a lab, check the proxy headers and configured origin. |
+| The page will not connect | Keep `npm start` running. If the terminal reports `EADDRINUSE`, check whether another relay is already using port 8787. |
+| Buttons stay disabled | Check that JavaScript and Web Crypto are available. Open the served URL instead of double-clicking the HTML file. |
+| The invitation is rejected | Copy the complete `FL2.` code. A used ticket, expired room or relay restart requires a fresh invitation. |
+| The guest is waiting for confirmation | Keep the original host tab open and connected. If either tab reloaded, create a new room. |
+| Verification failed | Stop the exchange. Verify the recipient and invitation channel independently before starting over. |
+| The message looks short but exceeds the limit | The limit counts UTF-8 bytes. Emoji and many non-Latin characters take several bytes each. |
+| The relay reports `429` | All room slots are occupied. End unused rooms or wait for expiry. Restarting the relay closes every room. |
+| The client reports uncertain delivery | The relay may already have accepted the message. Start a new room and check with the recipient before sending it again. |
+
+## Tests
+
+Run `npm test` after installing dependencies. To run only the deterministic interoperability fixture, use the following command from the repository root.
+
+```sh
+node --test --test-name-pattern="published interoperability fixture" test/foldline.test.mjs
+```
+
+The [19 automated tests](test/foldline.test.mjs) cover four groups of behaviours.
+
+- **Room lifecycle.** Competing invitation claims, ticket reuse, role checks, expiry, capacity and explicit closure.
+- **Handshake.** Public-key substitution, changed credentials, modified ciphertext, invalid proofs and messages arriving alongside confirmation.
+- **Packets.** Unicode round trips, size limits, replay, sequence errors, altered ciphertext, wrong keys and lost acknowledgements.
+- **Integration.** The bundled client runs in two simulated tabs against a real local HTTP relay. Separate checks exercise the published vector, Node's AES-GCM implementation and native ML-KEM-1024 interoperability.
+
+The native ML-KEM test skips when Node lacks `crypto.subtle.decapsulateBits`. It checks the standalone ML-KEM component. The simulated tabs use DOM stubs under Node. Real-browser testing and an independent security review remain open work.
+
+## Read the implementation
+
+| Start here | What to follow |
+| --- | --- |
+| [Browser controls](web/app.mjs) · [HTML](web/index.html) · [Styles](web/style.css) | Invitation, waiting, chat and room closure screens |
+| [Session client](web/client.mjs) | Requests, polling, send acknowledgements and error handling |
+| [Handshake](web/handshake.mjs) | Invitation parsing, hybrid key exchange, transcript binding and confirmation |
+| [Packets](web/packet.mjs) | Directional AES keys, authenticated fields and sequence checks |
+| [Relay](relay.mjs) | Client bundling, origin checks, room state and encrypted queues |
+| [Protocol draft](PROTOCOL.md) · [Test vector](test/vector.json) | Exact wire format and reproducible inputs for another implementation |
+
+### Contributing
+
+For a reproducible bug report, include your Node version, browser version, the step that failed and a minimal example using synthetic text. Leave out invitations, tokens and private messages. Follow [SECURITY.md](SECURITY.md) for sensitive reports.
+
+For protocol changes, update the wire specification and add a regression test. If the format changes, include a new synthetic vector and document how clients handle the previous version.
