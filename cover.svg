@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-labelledby="title">
+<title id="title">Foldline · A letter for two</title>
+<defs>
+<pattern id="border" width="86" height="12" patternUnits="userSpaceOnUse" patternTransform="skewX(-30)"><path fill="#1a574d" d="M0 0h22v12H0z"/><path fill="#b04429" d="M43 0h22v12H43z"/></pattern>
+<pattern id="line" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><path stroke="#1a574d" d="M0 0V6"/></pattern>
+</defs>
+<rect width="1200" height="320" fill="#f4f1e7"/>
+<path fill="url(#border)" d="M0 0h1200v12H0zM0 308h1200v12H0z"/>
+<g fill="#153c35" font-family="Georgia,serif"><text x="70" y="182" font-size="142" letter-spacing="-7">Foldline</text><text x="80" y="247" font-size="40" font-style="italic">A letter for two.</text></g>
+<g transform="translate(764 89) rotate(-8 130 76)" stroke="#185a4e" stroke-width="3" stroke-linejoin="round"><rect width="268" height="160" fill="url(#line)"/><path d="M0 160L134 60l134 100Z" fill="#fffef8"/><path d="M0 0L134 108 268 0Z" fill="#faf7ea"/></g>
+<g transform="translate(1030 103) rotate(11)" stroke="#b04429" fill="none" stroke-width="3"><circle r="72"/><circle r="61" stroke-dasharray="2 5"/><path d="M-42-13L40-31 5 35-6 6ZM-6 6L40-31M-6 6l-7 22L-1 18"/><path d="M-178-14q20-12 40 0t40 0t40 0m-120 15q20-12 40 0t40 0t40 0m-120 15q20-12 40 0t40 0t40 0"/></g>
+</svg>
