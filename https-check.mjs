@@ -39,10 +39,14 @@ async function start(port) {
       buffer=(buffer+data.toString()).slice(-8192);
       // The startup banner can also link to the provider's admin portal.
       // Only use the ephemeral application host in the forwarding notice.
-      const match=buffer.match(/https:\/\/[a-z0-9-]{6,}\.(?:lhr\.life|lhr\.rocks|localhost\.run)(?=[^a-z0-9.-])/i);
-      if(match)resolve(match[0]);
-      // Use OpenSSH's exit status for errors. Help text mentions authentication errors too.
-      if(/tunneled with tls/i.test(buffer)&&!match)console.log('Unrecognised forwarding notice');
+      // Take the HTTPS hostname only from the authenticated allocation line.
+      const notice=buffer.replace(/\x1b\[[0-9;]*m/g,'').split(/\r?\n/).find(line=>/tunneled with tls termination/i.test(line));
+      if(!notice)return;
+      const match=notice.match(/tunneled with tls termination[^\r\n]*?https:\/\/([a-z0-9.-]+)(?=[^a-z0-9.-])/i);
+      if(match && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.[a-z]+$/i.test(match[1])){
+        console.log('Temporary HTTPS address assigned');
+        resolve('https://'+match[1]);
+      } else console.log('Incomplete forwarding notice',notice.replace(/[a-z0-9.-]+/gi,'*').slice(-110));
     };
     const timer=setTimeout(()=>reject(Error('Registration timed out')),25000);
     timer.unref();
@@ -58,12 +62,13 @@ async function start(port) {
 let stage='startup';
 try {
   let upstream, rejects=0;
+  const check=randomBytes(24).toString('hex');
   edge=createServer({requestTimeout:8000,headersTimeout:5000},(req,res)=>{
     res.setHeader('Cache-Control','no-store');
     const deny=n=>{res.writeHead(n);res.end();};
     const auth=Buffer.from(req.headers.authorization||'');
     if(!upstream || auth.length!==secret.length || !timingSafeEqual(auth,secret)){
-      rejects++;return deny(403);
+      rejects++;res.setHeader('X-Foldline-Check',check);return deny(403);
     }
     if(req.method!=='POST'||req.url!=='/v2'||req.headers.origin!==origin||
        req.headers['content-type']!=='application/json'||++count>40)return deny(400);
@@ -87,7 +92,7 @@ try {
     try {
       const r=await fetch(endpoint,{method:'POST',headers:{Origin:origin,Accept:'application/json','Content-Type':'application/json'},body:'{}',redirect:'error',signal:AbortSignal.timeout(2500)});
       await r.body?.cancel();
-      if(r.status===403&&rejects>0)break;
+      if(r.status===403&&rejects>0&&r.headers.get('x-foldline-check')===check)break;
       if(i%6===0)console.log('Readiness HTTP',r.status,r.headers.get('content-type'),'gateway rejections',rejects);
     } catch(e) {
       if(i%6===0)console.log('Readiness error',e.cause?.code||e.name);
