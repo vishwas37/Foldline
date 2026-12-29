@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {buildSync} from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { validPacket, validKey, validProof, validToken, LIMIT, REQUEST_TIMEOUT_MS } from './web/packet.mjs';
+import { validPacket, validKey, validProof, validToken, LIMIT } from './web/packet.mjs';
 
 // A stopped tab may never get a chance to send 'end'. Each seat must
 // renew its own lease. Sends and polls from the other seat cannot extend it.
@@ -35,7 +35,7 @@ export function relay({ now = Date.now, maxRooms = 32, externalOrigin } = {}) {
     }
   }
   const timer = setInterval(sweep, 5000).unref();
-  const server = createServer({requestTimeout: REQUEST_TIMEOUT_MS, headersTimeout: 8000}, async (req, res) => {
+  const server = createServer({requestTimeout: 10000, headersTimeout: 8000}, async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');

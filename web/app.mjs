@@ -104,10 +104,8 @@ async function poll(run) {
       run.concealed = false;
       render(run);
     }
-  } catch (err) {
-    if (run === current) leave(err?.name === 'TimeoutError'
-      ? 'Relay timed out. Room closed locally. Check with your peer before resending.'
-      : 'Room closed, connection lost or verification failed. Receipt is unknown.');
+  } catch {
+    if (run === current) leave('Room closed, connection lost or verification failed. Receipt is unknown.');
   } finally {
     run.polling = false;
     if (run === current) {
@@ -127,7 +125,7 @@ async function enter(invite) {
   current = run;
   ++generation;
   entryBusy(true);
-  note(invite === null ? 'Creating invitation…' : 'Joining room…');
+  note('');
   try {
     const session = await connect(invite, undefined, run.controller.signal);
     if (run !== current) {
@@ -140,15 +138,10 @@ async function enter(invite) {
       if (run === current) leave('Room expired.');
     }, Math.min(900000, session.until - Date.now()));
     el('home').hidden = true;
-    note('');
     render(run);
     void poll(run);
   } catch (err) {
-    if (run !== current) return;
-    if (err?.name !== 'TimeoutError') return leave(err.message);
-    leave(invite === null
-      ? 'Relay timed out. Create a new invitation when your connection improves.'
-      : 'Relay timed out. The invitation may have been used. Ask for a fresh one.');
+    if (run === current) leave(err.message);
   }
 }
 el('start').onclick = () => enter(null);
