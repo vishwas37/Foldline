@@ -94,7 +94,7 @@ try {
   const deadline=Date.now()+35000;
   for(let i=0;;i++){
     try {
-      const r=await fetch(endpoint,{method:'POST',headers:{Origin:origin,Accept:'application/json','Content-Type':'application/json'},body:'{}',redirect:'error',signal:AbortSignal.timeout(10000)});
+      const r=await fetch(endpoint,{method:'POST',headers:{Origin:origin,Connection:'close',Accept:'application/json','Content-Type':'application/json'},body:'{}',redirect:'error',signal:AbortSignal.timeout(10000)});
       await r.body?.cancel();
       if(r.status===403&&rejects>0&&r.headers.get('x-foldline-check')===check)break;
       if(i%6===0)console.log('Readiness HTTP',r.status,r.headers.get('content-type'),'gateway rejections',rejects);
@@ -106,7 +106,7 @@ try {
   }
   console.log('PASS access denied without test credential');
   const durations=[];
-  // Resolve the browser-relative address and add only test gateway headers.
+  // Resolve the relative URL in Node. Don't reuse idle HTTP/1.1 sockets at the test gateway.
   // The repository's post() sets the real signal, method and response handling.
 
   let status, attempts=0;
@@ -117,7 +117,7 @@ try {
     assert.ok(opts.signal instanceof AbortSignal);
     attempts++;
     const response=await originalFetch(endpoint,{...opts,headers:{
-      ...opts.headers,Accept:'application/json',Origin:origin,Authorization:secret.toString()
+      ...opts.headers,Connection:'close',Accept:'application/json',Origin:origin,Authorization:secret.toString()
     }});
     status=response.status;
     return response;
@@ -160,8 +160,8 @@ try {
   const a=await startSession(null),b=await startSession(a.invite);
   await a.poll();await b.poll();
   const silentSince=Date.now();
-  await wait(9000);await a.poll();
-  await wait(6000);await a.poll();
+  await wait(5500);await a.poll();
+  await wait(5500);await a.poll();
   await wait(Math.max(0,31_000-(Date.now()-silentSince)));
   await assert.rejects(a.poll(),/Room closed, invitation used or access expired/);
   await a.end().catch(()=>{});
