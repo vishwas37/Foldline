@@ -29,20 +29,20 @@ const timeout=setTimeout(()=>{cleanup();console.error('Test timed out');process.
 async function start(port) {
   const url='http://127.0.0.1:'+port;
   if(local)return url;
-  tunnel=spawn('cloudflared',['tunnel','--no-autoupdate','--protocol','http2','--url',url],{stdio:['ignore','pipe','pipe']});
+  tunnel=spawn('ssh',['-T','-o','BatchMode=yes','-o','IdentityAgent=none','-o','IdentitiesOnly=yes',
+      '-o','UserKnownHostsFile='+process.env.RUNNER_TEMP+'/known_hosts',
+      '-o','StrictHostKeyChecking=yes','-o','ExitOnForwardFailure=yes','-o','ConnectTimeout=12',
+      '-R','80:127.0.0.1:'+port,'nokey@localhost.run'],{stdio:['ignore','pipe','pipe']});
   return new Promise((resolve,reject)=>{
-    let buffer='',connected=false,assigned;
+    let buffer='';
     const read=data=>{
       buffer=(buffer+data.toString()).slice(-8192);
-      const match=buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com(?=\s)/);
-      if(match)assigned=match[0];
-      if(!connected && /Registered tunnel connection/.test(buffer)){
-        connected=true;
-        console.log('Temporary connector registered');
-      }
-      if(connected && assigned)resolve(assigned);
-      if (/ERR /.test(data.toString())&&!connected)console.log('Connector reported a registration error');
+      const match=buffer.match(/https:\/\/[a-z0-9-]+\.(?:lhr\.life|localhost\.run|lhr\.rocks)(?=[^a-z0-9.-])/);
+      if(match)resolve(match[0]);
+      if(/Host key verification failed|connection refused|Permission denied|Connection timed out/i.test(buffer))reject(Error('Could not connect'));
     };
+    const timer=setTimeout(()=>reject(Error('Registration timed out')),25000);
+    timer.unref();
     tunnel.stdout.on('data',read);
     tunnel.stderr.on('data',read);
     tunnel.once('error',reject);
@@ -78,8 +78,8 @@ try {
   upstream=await listen(server);
   stage='unauthenticated request rejection';
   const endpoint=origin+'/v2';
-  if(!local)await wait(12_000);
-  const deadline=Date.now()+105_000;
+  if(!local)await wait(3000);
+  const deadline=Date.now()+35000;
   for(let i=0;;i++){
     try {
       const r=await fetch(endpoint,{redirect:'error',signal:AbortSignal.timeout(2500)});

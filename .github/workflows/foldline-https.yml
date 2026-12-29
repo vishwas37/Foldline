@@ -20,10 +20,8 @@ jobs:
       - name: Verify the temporary HTTPS connector and test synthetic traffic
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP"
-          curl --fail --silent --show-error --location --max-time 45 --proto '=https' --proto-redir '=https' \
-            https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64 -o cloudflared
-          echo '758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  cloudflared' | sha256sum --check
-          chmod 700 cloudflared
-          cd "$GITHUB_WORKSPACE"
-          PATH="$RUNNER_TEMP:$PATH" node https-check.mjs
+          # Pin the ED25519 fingerprint published at https://localhost.run/docs/security.
+          ssh-keyscan -T 10 -t ed25519 localhost.run 2>/dev/null | sed -n '1p' > "$RUNNER_TEMP/known_hosts"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" | cut -d' ' -f2)" = 'SHA256:pG6qrBxubYfWa1Zadu/V0NUgjEDiBds/7e2xzte/QNM'
+          echo "Verified test provider identity"
+          node https-check.mjs
