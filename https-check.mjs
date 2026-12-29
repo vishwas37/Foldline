@@ -25,21 +25,22 @@ const cleanup=()=>{
 };
 process.once('SIGINT',()=>{cleanup();process.exit(130)});
 process.once('SIGTERM',()=>{cleanup();process.exit(143)});
-const timeout=setTimeout(()=>{cleanup();console.error('Test timed out');process.exit(1)},160000);
+const timeout=setTimeout(()=>{cleanup();console.error('Test timed out');process.exit(1)},220000);
 async function start(port) {
   const url='http://127.0.0.1:'+port;
   if(local)return url;
   tunnel=spawn('cloudflared',['tunnel','--no-autoupdate','--protocol','http2','--url',url],{stdio:['ignore','pipe','pipe']});
   return new Promise((resolve,reject)=>{
-    let buffer='',connected=false;
+    let buffer='',connected=false,assigned;
     const read=data=>{
       buffer=(buffer+data.toString()).slice(-8192);
       const match=buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com(?=\s)/);
-      if(match)resolve(match[0]);
+      if(match)assigned=match[0];
       if(!connected && /Registered tunnel connection/.test(buffer)){
         connected=true;
         console.log('Temporary connector registered');
       }
+      if(connected && assigned)resolve(assigned);
       if (/ERR /.test(data.toString())&&!connected)console.log('Connector reported a registration error');
     };
     tunnel.stdout.on('data',read);
@@ -77,7 +78,9 @@ try {
   upstream=await listen(server);
   stage='unauthenticated request rejection';
   const endpoint=origin+'/v2';
-  for(let i=0;i<36;i++){
+  if(!local)await wait(12_000);
+  const deadline=Date.now()+105_000;
+  for(let i=0;;i++){
     try {
       const r=await fetch(endpoint,{redirect:'error',signal:AbortSignal.timeout(2500)});
       await r.body?.cancel();
@@ -86,8 +89,8 @@ try {
     } catch(e) {
       if(i%6===0)console.log('Readiness error',e.cause?.code||e.name);
     }
-    if(i===35) throw Error('Gateway unavailable');
-    await wait(1000);
+    if(Date.now()>=deadline) throw Error('Gateway unavailable');
+    await wait(2500);
   }
   console.log('PASS access denied without test credential');
   const durations=[];
