@@ -5,10 +5,11 @@ let active, timer, ending = false;
 const note = text => { el('note').textContent = text; };
 function render() {
   const ready = active.ready;
-  el('waiting').hidden = ready;
+  el('waiting').hidden = !active.invite;
   el('conversation').hidden = !ready;
-  el('state').textContent = ready ? 'Your conversation' : 'Waiting for your guest';
-  el('invite').value = active.invite ?? '';
+  el('state').textContent = ready ? 'Your conversation' : active.invite ? 'Waiting for your guest' : 'Confirming keys with the host…';
+  const invitation = active.invite ?? '';
+  if (el('invite').value !== invitation) el('invite').value = invitation;
   el('clock').textContent = 'Expires at ' + new Date(active.until).toLocaleTimeString();
   el('balance').textContent = active.remaining + ' sends left';
   el('send').disabled = !active.remaining || el('draft').disabled;
@@ -30,6 +31,7 @@ function reset(message) {
   active = null;
   ending = false;
   el('invite').value = el('draft').value = el('code').value = '';
+  el('invite').type = 'password';
   el('draft').disabled = false;
   el('log').replaceChildren();
   el('room').hidden = true;
@@ -47,7 +49,7 @@ async function poll(session) {
     timer = setTimeout(() => poll(session), 1200);
   } catch {
     if (session === active && !ending)
-      reset('Room ended, relay unavailable or packet rejected. This tab has stopped receiving.');
+      reset('Room ended, relay unavailable or verification failed. This tab has stopped receiving.');
   }
 }
 async function enter(invite) {

@@ -10,7 +10,7 @@
 <body>
   <header>
     <strong><svg width="35" height="29" viewBox="0 0 35 29" aria-hidden="true"><path fill="#185a4e" d="M1 2h33L17 17zM1 6l14 13L1 28zm33 0v22L20 19zM5 28l12-9 13 9z"/></svg>Foldline</strong>
-    <span>RESEARCH EDITION &nbsp; / &nbsp; 01</span>
+    <span>RESEARCH EDITION &nbsp; / &nbsp; 02</span>
   </header>
   <main>
     <noscript>Foldline needs JavaScript and Web Crypto to run.</noscript>
@@ -23,7 +23,7 @@
           </g>
         </svg>
         <h1>A letter<br>for <i>two.</i></h1>
-        <p>Test an encrypted conversation between two browser sessions. Each room stays open for up to 15 minutes.</p>
+        <p>Test an encrypted conversation between two browser sessions. Each room uses ML-KEM-1024 + P-384 for key exchange and stays open for up to 15 minutes.</p>
       </div>
       <div class="paper">
         <small>01 &nbsp; / &nbsp; FIRST PERSON</small>
@@ -34,7 +34,7 @@
         <form id="join">
           <small>02 &nbsp; / &nbsp; SECOND PERSON</small>
           <h2><label for="code">Join with an invitation</label></h2>
-          <input type="password" id="code" required autocomplete="off" placeholder="Paste your FL1 code" maxlength="170">
+          <input type="password" id="code" required autocomplete="off" placeholder="Paste your FL2 code" maxlength="260">
           <button id="accept" class="light" disabled>Join room</button>
         </form>
       </div>
@@ -43,7 +43,7 @@
       <div class="line"><small id="clock"></small><button class="light" id="end">End for both</button></div>
       <h2 id="state" aria-live="polite"></h2>
       <div id="waiting">
-        <p>For a local test, open <a href="/" target="_blank" rel="noopener noreferrer">a second tab ↗</a> and paste this invitation there. On a shared test site, both participants must use the same site. Anyone with the code could claim the guest seat and derive the message keys.</p>
+        <p>For a local test, open <a href="/" target="_blank" rel="noopener noreferrer">a second tab ↗</a> and paste this invitation there. On a shared test site, both participants must use the same site. Anyone with the code could claim the guest seat before you do.</p>
         <div class="line">
           <input type="password" id="invite" aria-label="Invitation" readonly autocomplete="off">
           <button id="copy">Copy</button>
@@ -51,7 +51,7 @@
         <p>Copying leaves the code on your clipboard. Reloading loses your seat.</p>
       </div>
       <div id="conversation" hidden>
-        <p>Guest seat claimed. The invitation does not verify who joined. Reloading loses your seat.</p>
+        <p>Hybrid keys confirmed · ML-KEM-1024 + P-384. The invitation does not verify who joined. Reloading loses your seat.</p>
         <div id="log" role="log" aria-label="Conversation"></div>
         <form id="compose">
           <textarea id="draft" rows="3" placeholder="Write a test message…" aria-label="Test message" spellcheck="false" autocomplete="off" maxlength="2048" required></textarea>

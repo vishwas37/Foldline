@@ -1,15 +1,18 @@
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
-import { validPacket, LIMIT } from './web/packet.mjs';
+import {buildSync} from 'esbuild';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { validPacket, validKey, validProof, validToken, LIMIT } from './web/packet.mjs';
 
 const token = size => randomBytes(size).toString('hex');
-const assets = new Map();
-for (const [file, type] of Object.entries({
-  'index.html': 'text/html', 'style.css': 'text/css',
-  'app.mjs': 'text/javascript', 'packet.mjs': 'text/javascript', 'client.mjs': 'text/javascript'
-})) {
+// Compile the locked, locally installed dependencies once. No remote script loads.
+const bundle = buildSync({
+  entryPoints:[fileURLToPath(new URL('./web/app.mjs', import.meta.url))],
+  bundle:true, write:false, format:'esm', platform:'browser', target:'es2022'
+}).outputFiles[0].contents;
+const assets = new Map([['/app.mjs', {type:'text/javascript', data:bundle}]]);
+for (const [file, type] of Object.entries({'index.html':'text/html', 'style.css':'text/css'})) {
   assets.set(file === 'index.html' ? '/' : '/' + file, {
     type, data: readFileSync(new URL('./web/' + file, import.meta.url))
   });
@@ -43,7 +46,7 @@ export function relay({ now = Date.now, maxRooms = 32, externalOrigin } = {}) {
       res.writeHead(200, {'Content-Type': type + '; charset=utf-8'});
       return res.end(data);
     }
-    if (req.method !== 'POST' || req.url !== '/v1') return reply(404);
+    if (req.method !== 'POST' || req.url !== '/v2') return reply(404);
     if (req.headers.origin !== origin ||
         req.headers['content-type'] !== 'application/json') return reply(403);
     let body;
@@ -60,20 +63,24 @@ export function relay({ now = Date.now, maxRooms = 32, externalOrigin } = {}) {
     } catch { return reply(400); }
 
     sweep();
-    const { op, room, auth, packet, after } = body;
+    const { op, room, auth, packet, after, publicKey, ciphertext, proof } = body;
     if (op === 'create') {
+      if (!validKey(publicKey)) return reply(400);
       if (rooms.size >= maxRooms) return reply(429);
       const id = token(16);
-      const r = { host: token(24), ticket: token(24), guest: null, until: now() + 900000,
+      const r = { publicKey, response:null, confirmation:null, host: token(24), ticket: token(24), guest: null, until: now() + 900000,
         inbox: {guest: [], host: []} };
       rooms.set(id, r);
       return reply(201, {room:id, auth:r.host, ticket:r.ticket, until:r.until});
     }
     const r = rooms.get(room);
-    if (!r || typeof auth !== 'string' || !/^[0-9a-f]{48}$/.test(auth)) return reply(410);
-    if (op === 'join') {
+    if (!r || !validToken(auth)) return reply(410);
+    if (op === 'offer' || op === 'join') {
       if (auth !== r.ticket) return reply(410);
-      r.ticket = null;
+      if (op === 'offer') return reply(200, {publicKey:r.publicKey});
+      if (!validKey(ciphertext) || !validProof(proof)) return reply(400);
+      r.response = {ciphertext, proof};
+      r.publicKey = r.ticket = null;
       r.guest = token(24);
       return reply(200, {auth:r.guest, until:r.until});
     }
@@ -83,13 +90,21 @@ export function relay({ now = Date.now, maxRooms = 32, externalOrigin } = {}) {
       rooms.delete(room);
       return reply(200);
     }
+    if (op === 'confirm') {
+      if (side !== 'host' || !r.response || r.confirmation) return reply(409);
+      if (!validProof(proof)) return reply(400);
+      r.confirmation = {proof};
+      r.response = null;
+      return reply(200);
+    }
     if (op === 'poll') {
       const inbox = r.inbox[side];
       if (!Number.isInteger(after) || after < 0 || after > inbox.length) return reply(400);
-      return reply(200, {joined:!!r.guest, packets:inbox.slice(after)});
+      const handshake = side === 'host' ? r.response : r.confirmation;
+      return reply(200, {handshake, packets:inbox.slice(after)});
     }
     if (op === 'send') {
-      if (!r.guest || !validPacket(packet)) return reply(400);
+      if (!r.confirmation || !validPacket(packet)) return reply(400);
       const inbox = r.inbox[side === 'host' ? 'guest' : 'host'];
       if (inbox.length >= LIMIT || packet.n !== inbox.length + 1) return reply(409);
       inbox.push(packet);

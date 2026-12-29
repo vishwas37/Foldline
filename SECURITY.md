@@ -4,7 +4,7 @@
 
 ## What the demo assumes
 
-Both browsers run the published client unchanged, their devices and random number generators are trustworthy, and the invitation reaches only the intended guest through a separate confidential, authenticated channel. The relay follows the specified room and token rules. In that setting the browser encrypts message bodies before upload. The reference client checks authentication tags and sequence numbers before displaying incoming text.
+Both browsers run the published client unchanged, their devices and random number generators are trustworthy, and the invitation reaches only the intended guest through a separate confidential, authenticated channel. The relay follows the specified room and token rules. In that setting both browsers authenticate the handshake with the invitation credential, check possession of matching key material and encrypt message bodies before upload. The check identifies possession of secrets, not a human identity. The reference client checks authentication tags and sequence numbers before displaying incoming text.
 
 ## Who can learn what?
 
@@ -12,11 +12,17 @@ Both browsers run the published client unchanged, their devices and random numbe
 | --- | --- |
 | Relay or reverse proxy | Connection information, room membership, access tokens, timings, packet sizes, message counts and ciphertext. Infrastructure may log requests. |
 | Site operator | Can alter delivered JavaScript to read messages or keys. Same-origin restrictions cannot prevent a malicious first-party script. |
-| Anyone who copies the invitation | Can claim an unused guest seat and derive both message keys from the invitation even after redemption. A captured transcript plus the secret exposes earlier messages. |
+| Anyone who copies the invitation | Can race to claim an unused seat or impersonate a participant during setup. The invitation alone no longer contains all the inputs for the traffic keys. A captured transcript plus the secret exposes earlier messages. |
 | Participant or compromised device | Can retain plaintext, clipboard contents, screen captures and other local traces. |
 | Network observer | Can observe traffic patterns. The software provides no traffic analysis protection, IP masking or device unlinkability. |
 
-The relay can omit messages, deny access or lie about guest presence. Single use applies to admission only. A claimed seat does not authenticate a person. The demo uses a shared invitation secret with no forward secrecy, post-compromise recovery or ratchet. A room's two keys last for the session.
+The relay can omit messages, deny access or lie about guest presence. Single use applies to admission only. A claimed seat does not authenticate a person. Each room has one ephemeral hybrid exchange. Foldline uses the library's ML-KEM-1024 + P-384 preset and its own application handshake. FIPS 203 specifies the ML-KEM component only. There is no FIPS validation or independent audit of the combined system. The [library's security notes](https://github.com/paulmillr/noble-post-quantum#security) describe the review status and limitations of JavaScript cryptography.
+
+Disclosure of a used invitation alone should no longer expose a recorded conversation. This assumes uncompromised ephemeral keys, random generation, trusted code and secure handling of the shared secret. There is no formal forward-secrecy claim. Each direction uses one traffic key per room. Exposure of that key compromises messages in that direction. There is no message ratchet or post-compromise recovery.
+
+The host attempts to clear its private seed after exchange or explicit teardown. The clients overwrite some temporary byte arrays. Copies in strings, runtime memory or library internals can persist. Anyone with a compromised endpoint may obtain the session.
+
+A guest checks the host fingerprint before joining. A mismatched proof causes the reference client to stop the session and request room removal. If the network fails, the relay can retain the room until expiry. Legacy FL1 inputs are rejected. Always share the full FL2 invitation confidentially and verify your recipient independently.
 
 ## Retention and limits
 
