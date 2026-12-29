@@ -109,12 +109,13 @@ try {
   // Resolve the browser-relative address and add only test gateway headers.
   // The repository's post() sets the real signal, method and response handling.
 
-  let status;
+  let status, attempts=0;
   globalThis.fetch=async(path,opts)=>{
     assert.equal(path,'/v2');
     assert.equal(opts.method,'POST');
     assert.equal(opts.redirect,'error');
     assert.ok(opts.signal instanceof AbortSignal);
+    attempts++;
     const response=await originalFetch(endpoint,{...opts,headers:{
       ...opts.headers,Accept:'application/json',Origin:origin,Authorization:secret.toString()
     }});
@@ -166,9 +167,10 @@ try {
   await a.end().catch(()=>{});
   console.log('PASS silent participant expired while peer polled');
   durations.sort((a,b)=>a-b);
-  assert.equal(durations.length,count);
+  assert.ok(count>=durations.length && count<=attempts);
+  console.log('Transport attempts',attempts,'admitted',count,'operations',durations.length);
   console.log('Shipping post() responses past the previous 6000 ms deadline:',durations.filter(v=>v>=6000).length);
-  console.log(local?'LOOPBACK ONLY':'INTERNET HTTPS',count,'API responses, median ms',durations[Math.floor(count/2)],'max ms',durations.at(-1));
+  console.log(local?'LOOPBACK ONLY':'INTERNET HTTPS',durations.length,'operations, median ms',(durations[(durations.length-1)>>1]+durations[durations.length>>1])/2,'max ms',durations.at(-1));
 } catch(e) {
   const status=/^status [0-9]{3}$/.test(e.message) ? e.message : (e.cause?.code||e.name);
   console.error('FAIL during '+stage,status);

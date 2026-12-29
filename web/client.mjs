@@ -3,14 +3,22 @@ import { offer, accept } from './handshake.mjs';
 
 export async function post(payload, signal) {
   // One deadline covers both the request and reading the response body.
-  // An acknowledgement can be lost after the relay acts. Never retry here.
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   const pending = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const options = {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+    credentials:'omit', redirect:'error', keepalive:payload.op === 'end', signal:pending
+  };
   try {
-    const res = await fetch('/v2', {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
-      credentials:'omit', redirect:'error', keepalive:payload.op === 'end', signal:pending
-    });
+    let res;
+    try {
+      res = await fetch('/v2', options);
+    } catch (err) {
+      // A stale connection may close before headers arrive. Polling the same
+      // cursor does not consume packets. Never repeat a send or admission.
+      if (payload.op !== 'poll' || pending.aborted || err?.name !== 'TypeError') throw err;
+      res = await fetch('/v2', options);
+    }
     if (res.status === 410) throw Error('Room closed, invitation used or access expired.');
     if (res.status === 429) throw Error('The relay is full. Try again later.');
     if (!res.ok) throw Error('The relay rejected the request.');
