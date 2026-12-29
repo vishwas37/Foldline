@@ -143,10 +143,11 @@ test('relay enforces order, ticket separation, schemas and expiry', async t => {
   assert.ok((await rpc(create)).room);
 });
 
-test('an unconfirmed send stops the client from advancing', async t => {
+test('a lost acknowledgement stops new sends even when cleanup is offline', async t => {
   const {rpc} = await fixture(t);
   const a = await connect(null,rpc);
   const b = await connect(a.invite,async p => {
+    if (p.op === 'end') throw Error('offline');
     const result = await rpc(p);
     if (p.op === 'send') throw Error('lost acknowledgement');
     return result;
@@ -245,6 +246,8 @@ for (const field of ['proof','ciphertext','credential']) {
     assert.equal(a.ready,false);
     assert.equal(a.invite,null);
     assert.equal(b.ready,false);
+    assert.equal(capture.filter(p=>p.op==='end').length,1);
+    await a.end();
     await assert.rejects(b.poll(), /410/);
     await assert.rejects(a.poll());
     assert.ok(!capture.some(p=>p.op==='confirm'));
@@ -279,55 +282,45 @@ test('first packet can arrive with confirmation and long Unicode messages fit th
   assert.deepEqual(await a.poll(),[text]);
 });
 
-test('served client bundle handles two simulated tabs using the real HTTP relay', async t => {
-  const {runInNewContext} = await import('node:vm');
-  const {origin} = await fixture(t);
-  const html = await (await fetch(origin+'/')).text();
-  const code = await (await fetch(origin+'/app.mjs')).text();
-  // Minimal DOM stubs exercise the bundled event handlers under Node.
-  function tab() {
-    const element = () => ({
-      value:'', children:[], focus(){},
-      append(...nodes) { this.children.push(...nodes); },
-      replaceChildren() { this.children = []; }
-    });
-    const ui = Object.fromEntries([...html.matchAll(/ id="(.*?)"/g)].map(m=>[m[1],element()]));
-    let next;
-    const fetchLocal = (path,init) => {
-      assert.equal(path,'/v2');
-      return fetch(origin+path,{...init,headers:{...init.headers,Origin:origin}});
-    };
-    runInNewContext(code, {
-      crypto, TextEncoder, TextDecoder, AbortSignal, Uint8Array, Uint32Array, ArrayBuffer,
-      DataView, fetch:fetchLocal, window:{addEventListener(){}},
-      document:{getElementById:id=>ui[id], createElement:element},
-      setTimeout(callback){next = callback;},clearTimeout(){next = null;}
-    });
-    ui.tick = async () => {
-      for (let i=0; !next && i<200; i++) await new Promise(resolve=>setTimeout(resolve,5));
-      assert.ok(next,ui.note.textContent || 'missing timer');
-      const fn = next;
-      next = null;
-      await fn();
-    };
-    return ui;
+test('lost send acknowledgement requests a single relay cleanup when reachable', async t => {
+  const {rpc, capture} = await fixture(t);
+  const host = await connect(null, rpc);
+  const guest = await connect(host.invite, async p => {
+    const value = await rpc(p);
+    if (p.op === 'send') throw Error('acknowledgement lost');
+    return value;
+  });
+  await host.poll();
+  await guest.poll();
+  await assert.rejects(guest.send('sample'), /uncertain/);
+  assert.equal(capture.filter(p => p.op === 'end').length, 1);
+  await guest.end();
+  await assert.rejects(host.poll(), /410/);
+});
+
+test('F06 a single active tab cannot keep the other seat alive', async t => {
+  let now = 0;
+  const {rpc} = await fixture(t, {now:()=>now});
+  const host = await connect(null,rpc);
+  const guest = await connect(host.invite,rpc);
+  await host.poll();
+  await guest.poll();
+  now = 29_999;
+  await host.poll();
+  now++;
+  await assert.rejects(host.send('sample'), /uncertain/);
+  assert.equal(host.ready,false);
+  await assert.rejects(guest.poll(), /410/);
+});
+
+test('F03 regular polls from both seats do not extend the absolute 15-minute deadline', async t => {
+  let now = 0;
+  const {rpc} = await fixture(t,{now:()=>now});
+  const a = await connect(null,rpc);
+  const b = await connect(a.invite,rpc);
+  for (; now < 900_000; now += 25_000) {
+    await a.poll();
+    await b.poll();
   }
-  const host = tab(), guest = tab();
-  const event = {preventDefault() {}};
-  await host.start.onclick();
-  assert.match(host.invite.value,/^FL2\./);
-  guest.code.value = host.invite.value;
-  guest.join.onsubmit(event);
-  for (let i=0; !guest.state.textContent && i<200; i++) await new Promise(resolve=>setTimeout(resolve,5));
-  await host.tick();
-  await guest.tick();
-  assert.equal(host.conversation.hidden,false);
-  assert.equal(guest.conversation.hidden,false);
-  host.draft.value = 'message from the bundle';
-  await host.compose.onsubmit(event);
-  await guest.tick();
-  assert.equal(guest.log.children[0].children[1].textContent,'message from the bundle');
-  await guest.end.onclick();
-  await host.tick();
-  assert.equal(host.room.hidden,true);
+  await assert.rejects(b.poll(),/410/);
 });

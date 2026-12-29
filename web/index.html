@@ -42,16 +42,18 @@
     <section class="paper" id="room" hidden>
       <div class="line"><small id="clock"></small><button class="light" id="end">End for both</button></div>
       <h2 id="state" aria-live="polite"></h2>
+      <p>Keep both tabs open. The room closes if either tab stops checking in for 30 seconds.</p>
       <div id="waiting">
         <p>For a local test, open <a href="/" target="_blank" rel="noopener noreferrer">a second tab ↗</a> and paste this invitation there. On a shared test site, both participants must use the same site. Anyone with the code could claim the guest seat before you do.</p>
         <div class="line">
           <input type="password" id="invite" aria-label="Invitation" readonly autocomplete="off">
           <button id="copy">Copy</button>
         </div>
+        <button id="reveal" class="light" hidden>Show code for 10 seconds</button>
         <p>Copying leaves the code on your clipboard. Reloading loses your seat.</p>
       </div>
       <div id="conversation" hidden>
-        <p>Hybrid keys confirmed · ML-KEM-1024 + P-384. The invitation does not verify who joined. Reloading loses your seat.</p>
+        <p>Hybrid keys confirmed · ML-KEM-1024 + P-384. The invitation does not verify who joined. Your peer’s availability is unknown. There are no read receipts.</p>
         <div id="log" role="log" aria-label="Conversation"></div>
         <form id="compose">
           <textarea id="draft" rows="3" placeholder="Write a test message…" aria-label="Test message" spellcheck="false" autocomplete="off" maxlength="2048" required></textarea>

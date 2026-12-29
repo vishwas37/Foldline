@@ -21,6 +21,7 @@ h2{font-size:clamp(26px,3vw,34px);letter-spacing:-.035em;margin:12px 0}
 button,input,textarea{font:inherit;border:1px solid var(--pine);border-radius:6px;padding:12px 15px;width:100%;min-width:0}
 input,textarea{background:#fff;color:inherit;border-color:#afb8b4}
 #code{margin:6px 0 12px}
+#reveal{margin-top:12px}
 button{font-weight:600;color:white;background:var(--pine);cursor:pointer}
 .light{background:transparent;color:var(--pine)}
 button:hover{background:var(--ink);color:white}

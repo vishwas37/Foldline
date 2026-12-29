@@ -13,7 +13,7 @@ Foldline is a browser experiment in encrypted, one-to-one messaging. One person 
 
 ## Quick start
 
-You need Git, Node.js with npm, and a browser with JavaScript and Web Crypto enabled. **Node.js 24.8 or newer** is recommended for the full test suite. The project declares Node.js 22 as its minimum. The browser gets the hybrid key exchange code from the local relay, so it does not need native ML-KEM support.
+You need Git, Node.js with npm, and a browser with JavaScript, Web Crypto, `AbortSignal.any` and `AbortSignal.timeout`. **Node.js 24.8 or newer** is recommended for the full test suite. The project declares Node.js 22 as its minimum. The browser gets the hybrid key exchange code from the local relay, so it does not need native ML-KEM support.
 
 ### 1. Start the relay
 
@@ -33,16 +33,16 @@ Foldline listening on loopback. Site origin http://127.0.0.1:8787
 
 ### 2. Exchange a message
 
-1. **Host tab.** Open [http://127.0.0.1:8787](http://127.0.0.1:8787). Choose **Create invitation**, then **Copy**. Leave the tab open.
+1. **Host tab.** Open [http://127.0.0.1:8787](http://127.0.0.1:8787). Choose **Create invitation**, then **Copy**. Leave the tab open. If copying fails, choose **Show code for 10 seconds** to copy manually. Choose **Hide code** to mask it sooner.
 2. **Guest tab.** Open the same address in another tab. Paste the entire `FL2.` code under **Join with an invitation** and choose **Join room**.
 3. **Both tabs.** Wait for **Hybrid keys confirmed**. Send `Hello, ಬೆಂಗಳೂರು!` from the host and reply from the guest. Each tab should show its own messages under **You** and incoming messages under **Peer**.
 4. **Optional check.** Open a third tab and try the same invitation. The relay should reject it. The original two tabs can keep talking.
 
 ### 3. End the room
 
-Choose **End for both** in either tab. If the relay receives the request, it removes the room. The other tab returns to the start screen on its next poll. Press **Ctrl+C** in the terminal to stop the relay.
+Choose **End for both** in either tab. Foldline immediately clears the local invitation, draft and conversation. It then reports whether the relay confirmed removal. Once the relay removes the room, the other tab returns to the start screen on its next poll. Press **Ctrl+C** in the terminal to stop the relay.
 
-Closing or reloading a tab loses that tab's seat. It does **not** end the room for the other person. There is no recovery code. The clipboard may still hold the invitation.
+Switching tabs conceals the room. Foldline checks with the relay before displaying it again. If the browser pauses a tab for 30 seconds, the room may close for both participants. Closing or reloading loses your seat and Foldline tries to close the room. There is no recovery code. Ending a room leaves the system clipboard and any clipboard history untouched.
 
 ## Upgrade from v1
 
@@ -148,14 +148,15 @@ The fixture deliberately fixes its inputs so implementations can reproduce the r
 | Setting | Default behaviour |
 | --- | --- |
 | Participants | One host and one guest. No group chat or account directory. |
-| Lifetime | 15 minutes from creation. Joining and sending do not reset the clock. |
+| Lifetime | Up to 15 minutes from creation. Joining and sending do not reset the clock. |
+| Inactivity | Each occupied seat must poll within 30 seconds, including the host waiting for a guest. One active tab cannot keep a silent peer’s seat alive. |
 | Send budget | 64 messages per person. One person reaching the limit can still receive. |
 | Text size | 1–2,048 UTF-8 bytes per message. Whitespace-only messages are rejected. |
 | Delivery | Each client schedules its next poll about 1.2 seconds after a successful poll. Requests time out after 6 seconds. |
 | Relay capacity | Up to 32 rooms per process and 5,000 bytes per JSON request. |
 | Retention | Reading a message leaves the encrypted packet in the room. The relay removes rooms on explicit end, expiry cleanup or process shutdown. |
 
-A message appearing under **You** means the relay accepted it. There are no read receipts. If the acknowledgement is lost, Foldline stops the session because delivery is uncertain. Confirm receipt separately before repeating a message.
+**You · Relay accepted · Receipt unknown** means the relay queued the message. The other tab might already be offline. There are no delivery or read receipts. If the acknowledgement is lost, Foldline stops the session because delivery is uncertain. Confirm receipt separately before repeating a message.
 
 ## Privacy limits
 
@@ -194,7 +195,7 @@ This POSIX shell example changes which origin the relay accepts. The process sti
 | --- | --- |
 | The page returns `403` | Use `http://127.0.0.1:8787` exactly. The default relay rejects `localhost` and other hostnames. In a lab, check the proxy headers and configured origin. |
 | The page will not connect | Keep `npm start` running. If the terminal reports `EADDRINUSE`, check whether another relay is already using port 8787. |
-| Buttons stay disabled | Check that JavaScript and Web Crypto are available. Open the served URL instead of double-clicking the HTML file. |
+| Buttons stay disabled | Check the browser requirements in [Quick start](#quick-start). Open the served URL instead of double-clicking the HTML file. |
 | The invitation is rejected | Copy the complete `FL2.` code. A used ticket, expired room or relay restart requires a fresh invitation. |
 | The guest is waiting for confirmation | Keep the original host tab open and connected. If either tab reloaded, create a new room. |
 | Verification failed | Stop the exchange. Verify the recipient and invitation channel independently before starting over. |
@@ -210,9 +211,10 @@ Run `npm test` after installing dependencies. To run only the deterministic inte
 node --test --test-name-pattern="published interoperability fixture" test/foldline.test.mjs
 ```
 
-The [19 automated tests](test/foldline.test.mjs) cover four groups of behaviours.
+The [protocol and relay tests](test/foldline.test.mjs) and [simulated tab tests](test/ui.test.mjs) cover five groups of behaviours.
 
-- **Room lifecycle.** Competing invitation claims, ticket reuse, role checks, expiry, capacity and explicit closure.
+- **Room lifecycle.** Competing invitation claims, ticket reuse, role checks, expiry, capacity, explicit closure and independent inactivity deadlines.
+- **Browser state.** Clipboard failures, timed masking, immediate local clearing, suspended tabs, late responses, failed joins and peer disconnects.
 - **Handshake.** Public-key substitution, changed credentials, modified ciphertext, invalid proofs and messages arriving alongside confirmation.
 - **Packets.** Unicode round trips, size limits, replay, sequence errors, altered ciphertext, wrong keys and lost acknowledgements.
 - **Integration.** The bundled client runs in two simulated tabs against a real local HTTP relay. Separate checks exercise the published vector, Node's AES-GCM implementation and native ML-KEM-1024 interoperability.

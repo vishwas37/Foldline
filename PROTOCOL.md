@@ -57,9 +57,11 @@ Use same-origin JSON POST to `/v2` with an op field. The maximum body is 5,000 b
 | poll | room, auth, after | 200 with handshake and packets |
 | end | room, auth | 200 with empty object after removal |
 
-For send, poll and end, auth is the caller's seat token. The relay rejects sends before confirmation. Poll returns a null handshake when no response is available, a ciphertext and proof object to a waiting host, or a proof object to the guest after confirmation. The guest ignores repeated confirmation once ready. The cursor after is the last accepted incoming n, initially 0. Poll returns subsequent packets in order without deleting them. The browser polls about every 1.2 seconds. A relay acknowledgement confirms enqueue only. An ambiguous send stops the client.
+For send, poll and end, auth is the caller's seat token. The relay rejects sends before confirmation. Poll returns a null handshake when no response is available, a ciphertext and proof object to a waiting host, or a proof object to the guest after confirmation. The guest ignores repeated confirmation once ready. The cursor after is the last accepted incoming n, initially 0. Poll returns subsequent packets in order without deleting them. The browser polls about every 1.2 seconds. A relay acknowledgement confirms enqueue only. An ambiguous send or a failed poll stops the reference client. It attempts one authenticated end request, independently of any cancellation of earlier requests. The UI clears local content before waiting for an acknowledgement.
 
-Rooms expire after 900,000 ms. The relay sweeps at every valid API request and every five seconds. Capacity is 32 rooms. Errors include invalid input (400), foreign origin or host (403), unsupported path (404), state or sequence conflict (409), expired or invalid credentials (410), oversized body (413) and full capacity (429).
+The absolute expiry is 900,000 ms after creation. Each occupied seat also has a 30,000 ms inactivity deadline starting at creation for the host and admission for the guest. Only an authenticated poll with a valid cursor renews the caller’s deadline. If any deadline has been reached, the relay expires the entire room before processing the next operation. It also sweeps every five seconds.
+
+Capacity is 32 rooms. Errors include invalid input (400), foreign origin or host (403), unsupported path (404), state or sequence conflict (409), expired or invalid credentials (410), oversized body (413) and full capacity (429).
 
 ## 6. Interoperability checks
 

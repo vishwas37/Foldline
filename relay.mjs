@@ -5,6 +5,9 @@ import {buildSync} from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { validPacket, validKey, validProof, validToken, LIMIT } from './web/packet.mjs';
 
+// A stopped tab may never get a chance to send 'end'. Each seat must
+// renew its own lease. Sends and polls from the other seat cannot extend it.
+const IDLE_MS = 30_000;
 const token = size => randomBytes(size).toString('hex');
 // Compile the locked, locally installed dependencies once. No remote script loads.
 const bundle = buildSync({
@@ -25,7 +28,11 @@ export function relay({ now = Date.now, maxRooms = 32, externalOrigin } = {}) {
     throw Error('Use a canonical HTTPS origin without a trailing slash.');
   const rooms = new Map();
   function sweep() {
-    for (const [id, r] of rooms) if (now() >= r.until) rooms.delete(id);
+    const time = now();
+    for (const [id, r] of rooms) {
+      if (time >= r.until || time >= r.expires.host || time >= r.expires.guest)
+        rooms.delete(id);
+    }
   }
   const timer = setInterval(sweep, 5000).unref();
   const server = createServer({requestTimeout: 10000, headersTimeout: 8000}, async (req, res) => {
@@ -69,6 +76,7 @@ export function relay({ now = Date.now, maxRooms = 32, externalOrigin } = {}) {
       if (rooms.size >= maxRooms) return reply(429);
       const id = token(16);
       const r = { publicKey, response:null, confirmation:null, host: token(24), ticket: token(24), guest: null, until: now() + 900000,
+        expires: {host:now()+IDLE_MS, guest:Infinity},
         inbox: {guest: [], host: []} };
       rooms.set(id, r);
       return reply(201, {room:id, auth:r.host, ticket:r.ticket, until:r.until});
@@ -82,6 +90,7 @@ export function relay({ now = Date.now, maxRooms = 32, externalOrigin } = {}) {
       r.response = {ciphertext, proof};
       r.publicKey = r.ticket = null;
       r.guest = token(24);
+      r.expires.guest = now()+IDLE_MS;
       return reply(200, {auth:r.guest, until:r.until});
     }
     const side = auth === r.host ? 'host' : auth === r.guest ? 'guest' : null;
@@ -100,6 +109,7 @@ export function relay({ now = Date.now, maxRooms = 32, externalOrigin } = {}) {
     if (op === 'poll') {
       const inbox = r.inbox[side];
       if (!Number.isInteger(after) || after < 0 || after > inbox.length) return reply(400);
+      r.expires[side] = now()+IDLE_MS;
       const handshake = side === 'host' ? r.response : r.confirmation;
       return reply(200, {handshake, packets:inbox.slice(after)});
     }
