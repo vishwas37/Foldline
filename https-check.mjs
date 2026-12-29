@@ -37,7 +37,9 @@ async function start(port) {
     let buffer='';
     const read=data=>{
       buffer=(buffer+data.toString()).slice(-8192);
-      const match=buffer.match(/https:\/\/[a-z0-9-]+\.(?:lhr\.life|localhost\.run|lhr\.rocks)(?=[^a-z0-9.-])/);
+      // The startup banner can also link to the provider's admin portal.
+      // Only use the ephemeral application host in the forwarding notice.
+      const match=buffer.match(/https:\/\/[a-z0-9-]{6,}\.(?:lhr\.life|lhr\.rocks)(?=[^a-z0-9.-])/i);
       if(match)resolve(match[0]);
       if(/Host key verification failed|connection refused|Permission denied|Connection timed out/i.test(buffer))reject(Error('Could not connect'));
     };
@@ -82,10 +84,10 @@ try {
   const deadline=Date.now()+35000;
   for(let i=0;;i++){
     try {
-      const r=await fetch(endpoint,{redirect:'error',signal:AbortSignal.timeout(2500)});
+      const r=await fetch(endpoint,{method:'POST',headers:{Origin:origin,Accept:'application/json','Content-Type':'application/json'},body:'{}',redirect:'error',signal:AbortSignal.timeout(2500)});
       await r.body?.cancel();
       if(r.status===403&&rejects>0)break;
-      if(i%6===0)console.log('Readiness HTTP',r.status,'gateway rejections',rejects);
+      if(i%6===0)console.log('Readiness HTTP',r.status,r.headers.get('content-type'),'gateway rejections',rejects);
     } catch(e) {
       if(i%6===0)console.log('Readiness error',e.cause?.code||e.name);
     }
@@ -97,7 +99,7 @@ try {
   async function rpc(payload) {
     const start=performance.now();
     const res=await fetch(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(6000),
-      headers:{'Content-Type':'application/json',Origin:origin,Authorization:secret.toString()},body:JSON.stringify(payload)});
+      headers:{'Content-Type':'application/json',Accept:'application/json',Origin:origin,Authorization:secret.toString()},body:JSON.stringify(payload)});
     const result=await res.json();
     durations.push(Math.round(performance.now()-start));
     if(!res.ok)throw Error('status '+res.status);
