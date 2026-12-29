@@ -1,0 +1,29 @@
+name: Foldline temporary HTTPS check
+on:
+  push:
+    branches: [lab/https-3bbab04]
+    paths: [.github/workflows/foldline-https.yml, https-check.mjs]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Install locked test dependencies
+        run: |
+          node --version
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify the temporary HTTPS connector and test synthetic traffic
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --max-time 45 --proto '=https' --proto-redir '=https' \
+            https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64 -o cloudflared
+          echo '758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  cloudflared' | sha256sum --check
+          chmod 700 cloudflared
+          cd "$GITHUB_WORKSPACE"
+          PATH="$RUNNER_TEMP:$PATH" node https-check.mjs

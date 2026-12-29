@@ -1,0 +1,129 @@
+// Place at the root of a Foldline checkout. The public-facing gateway allows
+// only a short-lived, authenticated test and never serves application files.
+import {createServer,request} from 'node:http';
+import {randomBytes,timingSafeEqual} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {setTimeout as wait} from 'node:timers/promises';
+import assert from 'node:assert/strict';
+import {relay} from './relay.mjs';
+import {connect} from './web/client.mjs';
+
+const local = process.argv[2]==='--local';
+const secret = Buffer.from('Bearer '+randomBytes(32).toString('hex'));
+let origin, edge, server, tunnel, count=0;
+const listen=async s=>{
+  s.listen(0,'127.0.0.1');
+  await once(s,'listening');
+  return s.address().port;
+};
+const cleanup=()=>{
+  edge?.close(); edge?.closeAllConnections();
+  server?.close(); server?.closeAllConnections();
+  tunnel?.kill('SIGTERM');
+  secret.fill(0);
+};
+process.once('SIGINT',()=>{cleanup();process.exit(130)});
+process.once('SIGTERM',()=>{cleanup();process.exit(143)});
+const timeout=setTimeout(()=>{cleanup();console.error('Test timed out');process.exit(1)},110000);
+async function start(port) {
+  const url='http://127.0.0.1:'+port;
+  if(local)return url;
+  tunnel=spawn('cloudflared',['tunnel','--no-autoupdate','--url',url],{stdio:['ignore','pipe','pipe']});
+  return new Promise((resolve,reject)=>{
+    let buffer='';
+    const read=data=>{
+      buffer=(buffer+data.toString()).slice(-8192);
+      const match=buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com(?=\s)/);
+      if(match)resolve(match[0]);
+    };
+    tunnel.stdout.on('data',read);
+    tunnel.stderr.on('data',read);
+    tunnel.once('error',reject);
+    tunnel.once('exit',()=>reject(Error('Test gateway stopped')));
+  });
+}
+let stage='startup';
+try {
+  let upstream, rejects=0;
+  edge=createServer({requestTimeout:8000,headersTimeout:5000},(req,res)=>{
+    res.setHeader('Cache-Control','no-store');
+    const deny=n=>{res.writeHead(n);res.end();};
+    const auth=Buffer.from(req.headers.authorization||'');
+    if(!upstream || auth.length!==secret.length || !timingSafeEqual(auth,secret)){
+      rejects++;return deny(403);
+    }
+    if(req.method!=='POST'||req.url!=='/v2'||req.headers.origin!==origin||
+       req.headers['content-type']!=='application/json'||++count>40)return deny(400);
+    const toRelay=request({host:'127.0.0.1',port:upstream,path:'/v2',method:'POST',
+      headers:{host:local?'127.0.0.1:'+upstream:new URL(origin).host,origin:local?'http://127.0.0.1:'+upstream:req.headers.origin,'content-type':'application/json'}},reply=>{
+      res.writeHead(reply.statusCode,{'Content-Type':'application/json'});
+      reply.pipe(res);
+    });
+    toRelay.on('error',()=>{if(!res.headersSent)deny(502);else res.destroy()});
+    req.pipe(toRelay);
+  });
+  origin=await start(await listen(edge));
+  if(!local) assert.equal(new URL(origin).protocol,'https:');
+  server=relay({externalOrigin:local?undefined:origin});
+  upstream=await listen(server);
+  stage='unauthenticated request rejection';
+  const endpoint=origin+'/v2';
+  for(let i=0;i<20;i++){
+    try {
+      const r=await fetch(endpoint,{redirect:'error',signal:AbortSignal.timeout(2500)});
+      await r.body?.cancel();
+      if(r.status===403&&rejects>0)break;
+    } catch {}
+    if(i===19) throw Error('Gateway unavailable');
+    await wait(1000);
+  }
+  console.log('PASS access denied without test credential');
+  const durations=[];
+  async function rpc(payload) {
+    const start=performance.now();
+    const res=await fetch(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(6000),
+      headers:{'Content-Type':'application/json',Origin:origin,Authorization:secret.toString()},body:JSON.stringify(payload)});
+    const result=await res.json();
+    durations.push(Math.round(performance.now()-start));
+    if(!res.ok)throw Error('status '+res.status);
+    return result;
+  }
+  stage='host and guest admission';
+  const host=await connect(null,rpc),invite=host.invite;
+  const guest=await connect(invite,rpc);
+  stage='key confirmation';
+  await host.poll();await guest.poll();
+  assert.ok(host.ready&&guest.ready);
+  console.log('PASS hybrid handshake');
+  stage='invitation reuse';
+  await assert.rejects(connect(invite,rpc),/status 410/);
+  console.log('PASS single use');
+  for(const [from,to,text] of [[host,guest,'Hello, ಬೆಂಗಳೂರು!'],[guest,host,'Reply ☀'],[host,guest,'🌍'.repeat(512)]]){
+    stage='message round trip';
+    await from.send(text);
+    assert.deepEqual(await to.poll(),[text]);
+    console.log('PASS exact match',Buffer.byteLength(text),'bytes');
+  }
+  stage='explicit closure';
+  await guest.end();
+  await assert.rejects(host.poll(),/status 410/);
+  await host.end().catch(()=>{});
+  console.log('PASS peer observed closure');
+  stage='inactivity cutoff';
+  const a=await connect(null,rpc),b=await connect(a.invite,rpc);
+  await a.poll();await b.poll();
+  await wait(16000);await a.poll();await wait(15000);
+  await assert.rejects(a.poll(),/status 410/);
+  await a.end().catch(()=>{});
+  console.log('PASS silent participant expired while peer polled');
+  durations.sort((a,b)=>a-b);
+  assert.equal(durations.length,count);
+  console.log(local?'LOOPBACK ONLY':'INTERNET HTTPS',count,'API responses, median ms',durations[Math.floor(count/2)],'max ms',durations.at(-1));
+} catch {
+  console.error('FAIL during '+stage);
+  process.exitCode=1;
+} finally {
+  clearTimeout(timeout);
+  cleanup();
+}
