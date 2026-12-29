@@ -1,17 +1,25 @@
-import { LIMIT } from './packet.mjs';
+import { LIMIT, REQUEST_TIMEOUT_MS } from './packet.mjs';
 import { offer, accept } from './handshake.mjs';
 
 export async function post(payload, signal) {
-  const timeout = AbortSignal.timeout(6000);
-  const res = await fetch('/v2', {
-    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
-    credentials:'omit', redirect:'error', keepalive:payload.op === 'end',
-    signal:signal ? AbortSignal.any([signal, timeout]) : timeout
-  });
-  if (res.status === 410) throw Error('Room closed, invitation used or access expired.');
-  if (res.status === 429) throw Error('The relay is full. Try again later.');
-  if (!res.ok) throw Error('The relay rejected the request.');
-  return res.json();
+  // One deadline covers both the request and reading the response body.
+  // An acknowledgement can be lost after the relay acts. Never retry here.
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const pending = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  try {
+    const res = await fetch('/v2', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+      credentials:'omit', redirect:'error', keepalive:payload.op === 'end', signal:pending
+    });
+    if (res.status === 410) throw Error('Room closed, invitation used or access expired.');
+    if (res.status === 429) throw Error('The relay is full. Try again later.');
+    if (!res.ok) throw Error('The relay rejected the request.');
+    return await res.json();
+  } catch (err) {
+    // A timeout while reading the body can surface as a generic AbortError.
+    if (pending.aborted) throw pending.reason;
+    throw err;
+  }
 }
 
 export async function connect(invite = null, rpc = post, signal) {
