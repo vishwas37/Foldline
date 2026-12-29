@@ -21,7 +21,8 @@ jobs:
         run: |
           set -euo pipefail
           # Pin the ED25519 fingerprint published at https://localhost.run/docs/security.
-          ssh-keyscan -T 10 -t ed25519 localhost.run 2>/dev/null | sed -n '1p' > "$RUNNER_TEMP/known_hosts"
+          ssh-keyscan -T 10 -t ed25519 localhost.run | awk '$1=="localhost.run" && $2=="ssh-ed25519" && !found { print; found=1 }' > "$RUNNER_TEMP/known_hosts"
+          test -s "$RUNNER_TEMP/known_hosts" || { echo "No provider host key returned"; exit 1; }
           test "$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" | cut -d' ' -f2)" = 'SHA256:pG6qrBxubYfWa1Zadu/V0NUgjEDiBds/7e2xzte/QNM'
           echo "Verified test provider identity"
           node https-check.mjs
