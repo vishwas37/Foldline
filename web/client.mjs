@@ -1,5 +1,42 @@
 import { LIMIT, REQUEST_TIMEOUT_MS } from './packet.mjs';
+import { parseWire, validReply, POLL_BYTES, REQUEST_BYTES } from './wire.mjs';
 import { offer, accept } from './handshake.mjs';
+
+// Limit decoded bytes too. A missing Content-Length is normal with streaming.
+async function responseBody(res, request) {
+  const max = request.op === 'poll' ? POLL_BYTES : REQUEST_BYTES;
+  const type = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (!res.body || type !== 'application/json' || Number(res.headers.get('content-length')) > max) {
+    void res.body?.cancel().catch(() => {});
+    throw Error('Invalid relay response.');
+  }
+  const reader = res.body.getReader();
+  let data = new Uint8Array(Math.min(max, 4096));
+  let length = 0;
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      if (length + value.length > max) {
+        void reader.cancel().catch(() => {});
+        throw Error('Oversized relay response.');
+      }
+      if (length + value.length > data.length) {
+        const next = new Uint8Array(Math.min(max, Math.max(data.length * 2, length + value.length)));
+        next.set(data);
+        data = next;
+      }
+      data.set(value, length);
+      length += value.length;
+    }
+  } finally { reader.releaseLock(); }
+  // Never surface JSON parser diagnostics, which can contain response text.
+  try {
+    const result = parseWire(data.subarray(0, length));
+    if (validReply(request, result)) return result;
+  } catch {}
+  throw Error('Invalid relay response.');
+}
 
 export async function post(payload, signal) {
   // One deadline covers both the request and reading the response body.
@@ -7,7 +44,7 @@ export async function post(payload, signal) {
   const pending = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const options = {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
-    credentials:'omit', redirect:'error', keepalive:payload.op === 'end', signal:pending
+    credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer', redirect:'error', keepalive:payload.op === 'end', signal:pending
   };
   try {
     let res;
@@ -19,10 +56,13 @@ export async function post(payload, signal) {
       if (payload.op !== 'poll' || pending.aborted || err?.name !== 'TypeError') throw err;
       res = await fetch('/v2', options);
     }
-    if (res.status === 410) throw Error('Room closed, invitation used or access expired.');
-    if (res.status === 429) throw Error('The relay is full. Try again later.');
-    if (!res.ok) throw Error('The relay rejected the request.');
-    return await res.json();
+    if (res.status !== (payload.op === 'create' ? 201 : 200)) {
+      void res.body?.cancel().catch(() => {});
+      if (res.status === 410) throw Error('Room closed, invitation used or access expired.');
+      if (res.status === 429 || res.status === 503) throw Error('The relay is busy. Try again later.');
+      throw Error('The relay rejected the request.');
+    }
+    return await responseBody(res, payload);
   } catch (err) {
     // A timeout while reading the body can surface as a generic AbortError.
     if (pending.aborted) throw pending.reason;
@@ -31,7 +71,9 @@ export async function post(payload, signal) {
 }
 
 export async function connect(invite = null, rpc = post, signal) {
-  const request = payload => rpc(payload, signal);
+  const controller = new AbortController();
+  const active = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+  const request = payload => rpc(payload, active);
   let exchange = invite === null ? await offer(request) : await accept(invite, request);
   invite = null;
   const {room, auth, until} = exchange;
@@ -40,6 +82,8 @@ export async function connect(invite = null, rpc = post, signal) {
   function end() {
     if (!closing) {
       done = true;
+      signal?.removeEventListener('abort', cancel);
+      controller.abort();
       exchange?.destroy?.();
       exchange = keys = null;
       // Teardown must survive cancellation of ordinary requests. Multiple
@@ -48,6 +92,8 @@ export async function connect(invite = null, rpc = post, signal) {
     }
     return closing;
   }
+  function cancel() { void end().catch(() => {}); }
+  signal?.addEventListener('abort', cancel, {once:true});
   if (!Number.isSafeInteger(until) || signal?.aborted) {
     void end().catch(() => {});
     throw Error('Room unavailable.');
@@ -74,7 +120,11 @@ export async function connect(invite = null, rpc = post, signal) {
           exchange = null;
         }
         const messages = [];
-        for (const packet of result.packets) messages.push(await keys.open(packet));
+        if (result.packets.length > LIMIT - keys.read) throw Error('Invalid packet count.');
+        for (const packet of result.packets) {
+          if (done || active.aborted) throw Error('Room closed.');
+          messages.push(await keys.open(packet));
+        }
         if (done) throw Error('Room closed.');
         return messages;
       } catch (err) {
@@ -91,6 +141,7 @@ export async function connect(invite = null, rpc = post, signal) {
         if (done) throw Error('Room closed.');
         try {
           await call('send', {packet});
+          if (done || active.aborted) throw Error('Room closed.');
         } catch {
           void end().catch(() => {});
           throw Error('Delivery uncertain. Start a fresh room.');

@@ -19,14 +19,20 @@ test('all browser operations allow slow responses and keep a bounded deadline', 
   assert.equal(server.requestTimeout, 15_000);
   assert.equal(server.headersTimeout, 8_000);
   deadline(t);
+  const replies = {
+    create:{room:'11'.repeat(16), auth:'22'.repeat(24), ticket:'33'.repeat(24), until:900000},
+    offer:{publicKey:'ab'.repeat(1665)}, join:{auth:'44'.repeat(24),until:900000},
+    poll:{handshake:null, packets:[]}, confirm:{}, send:{}, end:{}
+  };
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, '/v2');
     assert.ok(options.signal);
-    return {ok:true, status:200, json:async () => ({ok:true})};
+    const {op} = JSON.parse(options.body);
+    return Response.json(replies[op], {status:op==='create'?201:200});
   });
   for (const op of ['create','offer','join','poll','confirm','send','end']) {
-    const result = await post({op}, op==='end' ? undefined : new AbortController().signal);
-    assert.deepEqual(result, {ok:true});
+    const result = await post({op,after:0}, op==='end' ? undefined : new AbortController().signal);
+    assert.deepEqual(result, replies[op]);
   }
   assert.equal(AbortSignal.timeout.mock.callCount(), 7);
   for (const call of AbortSignal.timeout.mock.calls) assert.equal(call.arguments[0], server.requestTimeout);
@@ -35,13 +41,13 @@ test('all browser operations allow slow responses and keep a bounded deadline', 
 test('a stalled acknowledgement times out during body reading without a second send', async t => {
   const timer = deadline(t);
   const reading = Promise.withResolvers();
-  const requests = t.mock.method(globalThis, 'fetch', async (_, {signal}) => ({
-    ok:true, status:200,
-    json:()=>new Promise((resolve,reject) => {
-      signal.addEventListener('abort',()=>reject(new DOMException('Body aborted','AbortError')), {once:true});
-      reading.resolve();
-    })
-  }));
+  const requests = t.mock.method(globalThis, 'fetch', async (_, {signal}) =>
+    new Response(new ReadableStream({
+      start(controller) {
+        signal.addEventListener('abort',()=>controller.error(new DOMException('Body aborted','AbortError')), {once:true});
+      },
+      pull() { reading.resolve(); }
+    }), {headers:{'Content-Type':'application/json'}}));
   const pending = post({op:'send'}, new AbortController().signal);
   await reading.promise;
   timer.expire();
@@ -66,10 +72,10 @@ test('a dropped poll retries the same cursor once under the original deadline',a
   let attempt=0;
   const requests = t.mock.method(globalThis,'fetch',async()=>{
     if (++attempt===1) throw TypeError('connection closed');
-    return {status:200,ok:true,json:async()=>({packets:[]})};
+    return Response.json({handshake:null,packets:[]});
   });
   const result = await post({op:'poll',after:7},new AbortController().signal);
-  assert.deepEqual(result,{packets:[]});
+  assert.deepEqual(result,{handshake:null,packets:[]});
   assert.equal(AbortSignal.timeout.mock.callCount(),1);
   assert.equal(requests.mock.callCount(),2);
   const [first,second]=requests.mock.calls.map(call=>call.arguments[1]);
@@ -93,7 +99,9 @@ test('polls never retry an HTTP response, unreadable body or expired deadline',a
   const requests=t.mock.method(globalThis,'fetch',async()=>{
     switch(++attempt) {
       case 1: return {status:410,ok:false};
-      case 2: return {status:200,ok:true,json:async()=>{throw TypeError('incomplete body');}};
+      case 2: return new Response(new ReadableStream({
+        start(controller){controller.error(TypeError('incomplete body'));}
+      }), {headers:{'Content-Type':'application/json'}});
       default: timer.expire(); throw TypeError('connection closed');
     }
   });

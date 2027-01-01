@@ -28,11 +28,13 @@ A guest checks the host fingerprint before joining. A mismatched proof causes th
 
 The application uses process memory and browser session variables. It has no database, analytics, third-party scripts or deliberate message logging. This says nothing about operating-system memory, browser restoration, clipboard managers, external proxies or screenshots. Room removal drops references without guaranteed secure erasure. Ending a room cannot revoke previously received content.
 
-The join field clears on submission. Clipboard failure leaves the invitation masked unless the host explicitly reveals it for up to ten seconds. Hiding the tab conceals the room. A fresh poll is required to show it again. A local expiry timer runs independently of polling, but a suspended browser can delay timers and page events.
+The join field clears on submission. Clipboard failure leaves the invitation masked unless the host explicitly reveals it for up to ten seconds. Hiding the tab conceals the room and clears the invitation field. The waiting host retains the invitation in memory while the room is active. A fresh poll is required to show it again. A local expiry timer runs independently of polling, but a suspended browser can delay timers and page events.
 
 Ending the session clears the local interface immediately. Closing the tab or losing connectivity can prevent the relay from receiving the closure request. The reference relay rejects further room operations 30 seconds after either occupied seat’s last valid poll, or its admission if it never polled. It also enforces a 15-minute maximum. During the disconnect window the relay may accept messages that nobody receives. A successful poll does not prove that a human is present.
 
-The relay caps rooms, sizes and messages but lacks production abuse controls. Anyone who can reach it may be able to exhaust its capacity. Host and Origin checks are browser safeguards. They cannot authenticate non-browser clients. Do not expose the demo to the public internet.
+The recipient’s next successful poll tells the relay which packet numbers it can discard. The relay can infer how far a recipient has progressed. That information says nothing about whether a person read the text. A repeated poll at the same position can retrieve all later packets. Room closure and expiry clear the remaining queue references.
+
+The relay limits active connections, API requests, room count, packet sizes and per-seat polls. The browser streams responses with a byte limit and validates the expected JSON before accepting acknowledgements. These checks apply to the published client. A site operator can still replace that client. The relay lacks production abuse controls. Anyone who can reach it may be able to exhaust its capacity. Host and Origin checks are browser safeguards. They cannot authenticate non-browser clients. Do not expose the demo to the public internet.
 
 ## Review and reporting
 

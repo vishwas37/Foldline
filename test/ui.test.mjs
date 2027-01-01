@@ -56,7 +56,7 @@ async function lab(t) {
         const data = await res.json();
         ui.blocked = op;
         await until(()=>ui.delay !== op);
-        return {status:res.status,ok:res.ok,json:async()=>data};
+        return Response.json(data, {status:res.status});
       }
       return res;
     };
@@ -373,4 +373,19 @@ test('poll timeout clears the transcript and reports local closure',async t=>{
   await until(()=>host.completed.includes('end'));
   await guest.tick();
   assert.equal(guest.room.hidden,true);
+});
+
+test('hiding a waiting tab removes the code from its field until a fresh poll',async t=>{
+  const host=(await lab(t)).tab();
+  await host.start.onclick();
+  const invitation=host.invite.value;
+  assert.ok(invitation);
+  host.hide(true);
+  assert.equal(host.invite.value,'');
+  host.hide(false);
+  assert.equal(host.invite.value,'');
+  await until(()=>host.room.hidden===false);
+  assert.equal(host.invite.value,invitation);
+  assert.equal(host.invite.type,'password');
+  await host.end.onclick();
 });

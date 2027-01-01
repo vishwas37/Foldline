@@ -45,7 +45,9 @@ The receiver checks the next sequence number, authenticates with the sender key 
 
 ## 5. Relay contract
 
-Use same-origin JSON POST to `/v2` with an op field. The maximum body is 5,000 bytes. Times are Unix milliseconds. Tokens belong in request bodies.
+Use same-origin POST to `/v2` with a single `Content-Type: application/json` header and no content encoding. The maximum request body is 5,000 bytes. Times are Unix milliseconds. Tokens belong in request bodies. When present, `Sec-Fetch-Site` must be `same-origin`.
+
+Send UTF-8 JSON without a byte order mark, with exactly the named fields. All names and string values use unescaped ASCII. Field order and whitespace between tokens are immaterial. Duplicate keys, extra fields and alternate number spellings are rejected. The browser checks the success status, response type, field set and decoded body size before using a reply. Poll replies can occupy up to 288 KiB, including a full 64-message inbox. Other success replies are limited to 5,000 bytes.
 
 | op | Other fields | Success response |
 | --- | --- | --- |
@@ -57,13 +59,15 @@ Use same-origin JSON POST to `/v2` with an op field. The maximum body is 5,000 b
 | poll | room, auth, after | 200 with handshake and packets |
 | end | room, auth | 200 with empty object after removal |
 
-For send, poll and end, auth is the caller's seat token. The relay rejects sends before confirmation. Poll returns a null handshake when no response is available, a ciphertext and proof object to a waiting host, or a proof object to the guest after confirmation. The guest ignores repeated confirmation once ready. The cursor after is the last accepted incoming n, initially 0. Poll returns subsequent packets in order without deleting them. The browser schedules the next poll about 1.2 seconds after the previous one completes. A relay acknowledgement confirms enqueue only. An ambiguous send or a failed poll stops the reference client. It attempts one authenticated end request, independently of any cancellation of earlier requests. The UI clears local content before waiting for an acknowledgement.
+For send, poll and end, auth is the caller's seat token. The relay rejects sends before confirmation. Poll returns a null handshake when no response is available, a ciphertext and proof object to a waiting host, or a proof object to the guest after confirmation. The guest ignores repeated confirmation once ready. The cursor after is the last accepted incoming n, initially 0. Poll returns subsequent packets in order. Each inbox tracks the largest accepted cursor and the total sent separately. The relay discards references to packets through the accepted cursor. It rejects a cursor below that position or beyond the total sent. Repeating a cursor returns all available packets after it. This preserves retry safety even if a response is lost. Advancing the cursor never resets the send budget. The sending client receives no read notification. The browser schedules the next poll about 1.2 seconds after the previous one completes. A relay acknowledgement confirms enqueue only. An ambiguous send or a failed poll stops the reference client. It attempts one authenticated end request, independently of any cancellation of earlier requests. The UI clears local content before waiting for an acknowledgement.
 
 Each client request has a 15,000 ms timeout that covers fetching and reading the response. The reference relay allows 15,000 ms for receiving a request, with an 8,000 ms header timeout. A timeout can occur after the relay has acted. If fetch reports a network error before receiving a poll response, the client may repeat that poll once with the same cursor and the original deadline. Cancellation, timeout, HTTP errors, body read errors and verification failures never trigger retries. The client never automatically repeats other operations, including sends and joins. After a join times out, use a fresh invitation.
 
 The absolute expiry is 900,000 ms after creation. Each occupied seat also has a 30,000 ms inactivity deadline starting at creation for the host and admission for the guest. Only an authenticated poll with a valid cursor renews the caller’s deadline. If any deadline has been reached, the relay expires the entire room before processing the next operation. It also sweeps every five seconds.
 
-Capacity is 32 rooms. Errors include invalid input (400), foreign origin or host (403), unsupported path (404), state or sequence conflict (409), expired or invalid credentials (410), oversized body (413) and full capacity (429).
+The reference process allows up to 32 rooms, 128 connections and 64 concurrent API requests. Each seat starts with 16 poll credits, replenished at two per second up to 16. One valid poll costs one credit. A throttled poll neither renews the lease nor advances the cursor. This budget does not apply to closing a room. The relay stores budgets in each room without tracking IPs.
+
+Errors include invalid input (400), foreign origin or host (403), unsupported path (404), state or sequence conflict (409), expired or invalid credentials (410), oversized body (413), unsupported content encoding (415), full capacity or poll throttling (429) and temporary overload (503).
 
 ## 6. Interoperability checks
 

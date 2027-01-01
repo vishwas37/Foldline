@@ -2,6 +2,8 @@
 
 # Foldline 2
 
+[![Foldline checks](https://github.com/vishwas37/Foldline/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/vishwas37/Foldline/actions/workflows/check.yml)
+
 Foldline is a browser experiment in encrypted, one-to-one messaging. One person creates a room, the other joins with a single-use invitation, and both can exchange text for up to 15 minutes. There are no accounts, phone numbers or installed chat clients.
 
 **Try it on one computer with two tabs.** You run a small Node.js relay. The browsers establish keys with ML-KEM-1024 and P-384, then encrypt messages locally with AES-256-GCM. This repository provides the software. There is no hosted chat service.
@@ -153,8 +155,10 @@ The fixture deliberately fixes its inputs so implementations can reproduce the r
 | Send budget | 64 messages per person. One person reaching the limit can still receive. |
 | Text size | 1–2,048 UTF-8 bytes per message. Whitespace-only messages are rejected. |
 | Delivery | Each client schedules its next poll about 1.2 seconds after a successful poll. Each request has a 15-second timeout, including reading the response body. A handshake uses several requests. A dropped connection before a poll response allows one retry within the same deadline. Sends and joins are never retried automatically. |
-| Relay capacity | Up to 32 rooms per process and 5,000 bytes per JSON request. |
-| Retention | Reading a message leaves the encrypted packet in the room. The relay removes rooms on explicit end, expiry cleanup or process shutdown. |
+| Relay capacity | Up to 32 rooms, 128 connections and 64 active API requests per process. Requests are limited to 5,000 bytes. |
+| Retention | The relay drops encrypted packets through the position reported by the recipient’s next successful poll. Remaining packets expire with the room. |
+
+A poll can repeat its last position after a lost response. Once the recipient advances that position, earlier packets are unavailable through the relay. This does not erase copies on devices, in memory or in infrastructure logs. Each browser still has the visible transcript until it leaves the room.
 
 **You · Relay accepted · Receipt unknown** means the relay queued the message. The other tab might already be offline. There are no delivery or read receipts. If the acknowledgement is lost, Foldline stops the session because delivery is uncertain. Confirm receipt separately before repeating a message.
 
@@ -201,7 +205,7 @@ This POSIX shell example changes which origin the relay accepts. The process sti
 | The relay times out | Wait for the connection to stabilise. If joining timed out, the relay may have accepted the invitation already. Ask the host for a fresh one. |
 | Verification failed | Stop the exchange. Verify the recipient and invitation channel independently before starting over. |
 | The message looks short but exceeds the limit | The limit counts UTF-8 bytes. Emoji and many non-Latin characters take several bytes each. |
-| The relay reports `429` | All room slots are occupied. End unused rooms or wait for expiry. Restarting the relay closes every room. |
+| The relay reports `429` | The room capacity or a seat’s poll budget was reached. Wait before creating a new room. Check with the other participant before resending anything. |
 | The client reports uncertain delivery | The relay may already have accepted the message. Start a new room and check with the recipient before sending it again. |
 
 ## Tests
@@ -212,8 +216,9 @@ Run `npm test` after installing dependencies. To run only the deterministic inte
 node --test --test-name-pattern="published interoperability fixture" test/foldline.test.mjs
 ```
 
-The [protocol and relay tests](test/foldline.test.mjs), [timeout tests](test/timeout.test.mjs) and [simulated tab tests](test/ui.test.mjs) cover six groups of behaviours.
+The [protocol and relay tests](test/foldline.test.mjs), [defensive checks](test/hardening.test.mjs), [timeout tests](test/timeout.test.mjs) and [simulated tab tests](test/ui.test.mjs) cover the following behaviours.
 
+- **Relay and browser limits.** Strict JSON, full-size queues, response size, poll throttling, cursor retries, cancellation and late acknowledgements.
 - **Room lifecycle.** Competing invitation claims, ticket reuse, role checks, expiry, capacity, explicit closure and independent inactivity deadlines.
 - **Browser state.** Clipboard failures, timed masking, immediate local clearing, suspended tabs, late responses, failed joins and peer disconnects.
 - **Request deadlines.** All relay operations use the same client timeout. Tests cover cancelled requests, stalled response bodies, uncertain sends and recovery after a timeout.
@@ -221,11 +226,17 @@ The [protocol and relay tests](test/foldline.test.mjs), [timeout tests](test/tim
 - **Packets.** Unicode round trips, size limits, replay, sequence errors, altered ciphertext, wrong keys and lost acknowledgements.
 - **Integration.** The bundled client runs in two simulated tabs against a real local HTTP relay. Separate checks exercise the published vector, Node's AES-GCM implementation and native ML-KEM-1024 interoperability.
 
-The native ML-KEM test skips when Node lacks `crypto.subtle.decapsulateBits`. It checks the standalone ML-KEM component. The simulated tabs use DOM stubs under Node. A separate local check paired Chrome with a Node.js client and verified two-way messaging and room closure. An independent security review remains open work.
+All **53 tests passed** locally on Node.js 24.24.0. The native ML-KEM test skips when Node lacks `crypto.subtle.decapsulateBits`. It checks the standalone ML-KEM component. The simulated tabs use DOM stubs under Node.
+
+### Browser check
+
+Run `npm run test:browser` with Google Chrome installed, or set `CHROME_BIN` to the absolute path of a compatible Chromium executable. The [browser script](scripts/browser.mjs) starts a temporary loopback relay and two isolated browser contexts. It exchanges Kannada text, literal HTML characters and a maximum-size emoji message. It checks both transcripts after closure, browser storage, cookies and off-origin requests. It uses synthetic data and does not publish a relay.
+
+The [workflow](.github/workflows/check.yml) runs the Node suite on 22 and 24. The Node 24 job also runs the browser check, npm advisory check and registry signature verification. These checks cannot establish anonymity or replace an independent review.
 
 ## Live internet test
 
-On 29 December 2026, Foldline completed **26 of 26 operations** in a [live HTTPS test](https://github.com/vishwas37/Foldline/actions/runs/52586029991). Eight operations took longer than the old six-second timeout. All finished within the current 15-second limit.
+This historical test predates the current relay and browser hardening. On 29 December 2026, Foldline completed **26 of 26 operations** in a [live HTTPS test](https://github.com/vishwas37/Foldline/actions/runs/52586029991). Eight operations took longer than the old six-second timeout. All finished within the current 15-second limit.
 
 Two Node.js clients and the relay ran on one GitHub Actions runner. Each request travelled over the internet through a temporary, access-restricted HTTPS gateway and back to the relay. The [test script](https://github.com/vishwas37/Foldline/blob/caecbd5db8dcd43f942737002362da5cb95b37e9/https-check.mjs) used Foldline’s [request code](web/client.mjs) with a fresh HTTP connection for each request. The gateway rejected an unauthenticated request before the exchange and shut down after the run.
 
@@ -243,6 +254,7 @@ The clients confirmed matching keys and exchanged synthetic messages in both dir
 | Start here | What to follow |
 | --- | --- |
 | [Browser controls](web/app.mjs) · [HTML](web/index.html) · [Styles](web/style.css) | Invitation, waiting, chat and room closure screens |
+| [Wire validation](web/wire.mjs) | JSON, operation fields, reply shapes and size limits |
 | [Session client](web/client.mjs) | Requests, polling, send acknowledgements and error handling |
 | [Handshake](web/handshake.mjs) | Invitation parsing, hybrid key exchange, transcript binding and confirmation |
 | [Packets](web/packet.mjs) | Directional AES keys, authenticated fields and sequence checks |

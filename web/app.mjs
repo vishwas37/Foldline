@@ -145,7 +145,9 @@ async function enter(invite) {
     void poll(run);
   } catch (err) {
     if (run !== current) return;
-    if (err?.name !== 'TimeoutError') return leave(err.message);
+    if (err?.name !== 'TimeoutError') return leave(invite === null
+      ? 'Could not create a room. Check your connection and relay capacity.'
+      : 'Could not join. Check the complete FL2 invitation or ask for a fresh one.');
     leave(invite === null
       ? 'Relay timed out. Create a new invitation when your connection improves.'
       : 'Relay timed out. The invitation may have been used. Ask for a fresh one.');
@@ -224,7 +226,7 @@ document.addEventListener('visibilitychange', () => {
   const run = current;
   if (document.hidden) {
     mask();
-    el('code').value = '';
+    el('code').value = el('invite').value = '';
     if (!run) return;
     if (!run.session) return leave('Entry cancelled. Start again.');
     run.view++;
